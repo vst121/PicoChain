@@ -2,7 +2,8 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.main import app, order_agent
+from app.models.order_review import OrderReviewResult
 
 client = TestClient(app)
 
@@ -100,3 +101,81 @@ def test_evaluation_dataset_returns_repeatable_results_and_comparison() -> None:
     assert len(result["results"]) == 1
     assert result["results"][0]["agentTaskId"] == agent_task_id
     assert result["comparison"]["count"] == 1
+
+
+def test_order_review_requires_backend_context() -> None:
+    response = client.post(
+        "/api/v1/order-reviews",
+        json={"orderId": str(uuid4()), "agentTaskId": str(uuid4()), "correlationId": "order-review"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_order_review_is_unavailable_without_an_llm_provider() -> None:
+    order_id = str(uuid4())
+    response = client.post(
+        "/api/v1/order-reviews",
+        json={
+            "orderId": order_id,
+            "agentTaskId": str(uuid4()),
+            "correlationId": "order-review",
+            "context": {
+                "orderId": order_id,
+                "orderNumber": "ORD-2001",
+                "status": "Received",
+                "customerName": "Northwind",
+                "validationErrors": [],
+                "items": [],
+            },
+        },
+    )
+
+    assert response.status_code == 503
+    assert "No LLM provider configured" in response.json()["detail"]
+
+
+def test_order_review_returns_read_only_analysis(monkeypatch) -> None:
+    order_id = uuid4()
+    agent_task_id = uuid4()
+
+    async def review(_request):
+        return OrderReviewResult(
+            order_id=order_id,
+            order_number="ORD-2001",
+            status="Validated",
+            customer_name="Northwind",
+            validation_passed=True,
+            validation_errors=[],
+            findings=["The order passed backend validation."],
+            evidence=["status=Validated"],
+            recommended_next_step="Confirm inventory before fulfillment.",
+            agent_version="order-agent-test",
+            prompt_version="order-review-test",
+            model_identifier="openai:gpt-test",
+        )
+
+    monkeypatch.setattr(order_agent, "review", review)
+    response = client.post(
+        "/api/v1/order-reviews",
+        json={
+            "orderId": str(order_id),
+            "agentTaskId": str(agent_task_id),
+            "correlationId": "order-review",
+            "context": {
+                "orderId": str(order_id),
+                "orderNumber": "ORD-2001",
+                "status": "Validated",
+                "customerName": "Northwind",
+                "validationErrors": [],
+                "items": [],
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["orderId"] == str(order_id)
+    assert result["validationPassed"] is True
+    assert result["inventoryChecked"] is False
+    assert result["agentVersion"] == "order-agent-test"

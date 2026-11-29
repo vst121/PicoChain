@@ -55,6 +55,54 @@ public sealed class AgentExecutionGateway(PicoChainDbContext dbContext) : IAgent
             shipment.Events.Select(item => new ShipmentContextEvent(item.EventType, item.OccurredAt, item.Description)).ToList());
     }
 
+    public async Task<OrderReviewAgentContext?> GetOrderReviewContextAsync(
+        Guid orderId,
+        CancellationToken cancellationToken = default)
+    {
+        var order = await dbContext.Orders.AsNoTracking()
+            .Include(item => item.Items)
+            .SingleOrDefaultAsync(item => item.Id == orderId, cancellationToken);
+        if (order is null)
+        {
+            return null;
+        }
+
+        var customer = await dbContext.Customers.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.Id == order.CustomerId, cancellationToken);
+        var productIds = order.Items.Select(item => item.ProductId).Distinct().ToArray();
+        var products = await dbContext.Products.AsNoTracking()
+            .Where(item => productIds.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, cancellationToken);
+        var validationOrder = new Order
+        {
+            OrderNumber = order.OrderNumber,
+            CustomerId = order.CustomerId
+        };
+        foreach (var item in order.Items)
+        {
+            validationOrder.Items.Add(item);
+        }
+
+        var validationErrors = validationOrder.Validate(customer is not null, products.Keys.ToHashSet());
+        var items = order.Items.Select(item =>
+        {
+            products.TryGetValue(item.ProductId, out var product);
+            return new OrderReviewAgentItem(
+                item.ProductId,
+                product?.Name ?? "Unknown product",
+                product?.Sku ?? "Unknown SKU",
+                item.Quantity);
+        }).ToArray();
+
+        return new OrderReviewAgentContext(
+            order.Id,
+            order.OrderNumber,
+            order.Status.ToString(),
+            customer?.Name ?? "Unknown customer",
+            validationErrors,
+            items);
+    }
+
     public async Task<ActionProposalResult?> SubmitRecommendationAsync(
         AgentRecommendation recommendation,
         CancellationToken cancellationToken = default)

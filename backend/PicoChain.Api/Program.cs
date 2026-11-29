@@ -287,6 +287,136 @@ app.MapPost("/api/v1/copilot/investigate", async (
     return Results.Ok(new { investigation, agentTaskId = task.AgentTaskId, proposal });
 });
 
+app.MapPost("/api/v1/copilot/review-order", async (
+    CopilotOrderReviewRequest request,
+    IHttpClientFactory httpClientFactory,
+    IAgentTaskService agentTaskService,
+    IAgentExecutionGateway executionGateway,
+    IAgentTaskLifecycleService lifecycleService,
+    RealtimeEventHub eventHub,
+    CancellationToken cancellationToken) =>
+{
+    if (string.IsNullOrWhiteSpace(request.CorrelationId) || request.CorrelationId.Length > 128)
+        return Results.BadRequest(new { error = "A correlation ID of 1 to 128 characters is required." });
+
+    var currentActivity = Activity.Current;
+    currentActivity?.SetTag("picochain.correlation_id", request.CorrelationId);
+    currentActivity?.SetTag("langfuse.trace.metadata.correlation_id", request.CorrelationId);
+    currentActivity?.SetTag("picochain.order_id", request.OrderId.ToString());
+    currentActivity?.SetTag("langfuse.trace.name", "order-review");
+
+    AgentTaskCreatedResult task;
+    try
+    {
+        task = await agentTaskService.CreateOrderReviewAsync(
+            request.OrderId,
+            request.CorrelationId,
+            currentActivity?.TraceId.ToString(),
+            cancellationToken);
+    }
+    catch (InvalidOperationException)
+    {
+        return Results.NotFound();
+    }
+
+    currentActivity?.SetTag("picochain.agent_task_id", task.AgentTaskId.ToString());
+    currentActivity?.SetTag("langfuse.trace.metadata.agent_task_id", task.AgentTaskId.ToString());
+    var context = await executionGateway.GetOrderReviewContextAsync(request.OrderId, cancellationToken);
+    if (context is null)
+    {
+        await lifecycleService.FailAsync(task.AgentTaskId, "Order context was not found.", cancellationToken);
+        eventHub.Publish("agent-task-failed", new { agentTaskId = task.AgentTaskId });
+        return Results.NotFound();
+    }
+
+    await lifecycleService.StartAsync(task.AgentTaskId, cancellationToken);
+    eventHub.Publish("agent-task-started", new { agentTaskId = task.AgentTaskId });
+
+    using var client = httpClientFactory.CreateClient("ai-service");
+    client.DefaultRequestHeaders.TryAddWithoutValidation("X-Correlation-ID", request.CorrelationId);
+    HttpResponseMessage response;
+    try
+    {
+        response = await client.PostAsJsonAsync(
+            "/api/v1/order-reviews",
+            new AiOrderReviewRequest(
+                request.OrderId,
+                task.AgentTaskId,
+                request.CorrelationId,
+                new AiOrderReviewContext(
+                    context.OrderId,
+                    context.OrderNumber,
+                    context.Status,
+                    context.CustomerName,
+                    context.ValidationErrors,
+                    context.Items.Select(item => new AiOrderReviewItem(
+                        item.ProductId,
+                        item.ProductName,
+                        item.ProductSku,
+                        item.Quantity)).ToArray())),
+            cancellationToken);
+    }
+    catch (HttpRequestException)
+    {
+        await lifecycleService.FailAsync(task.AgentTaskId, "AI service unavailable.", cancellationToken);
+        eventHub.Publish("agent-task-failed", new { agentTaskId = task.AgentTaskId });
+        return Results.Problem(
+            title: "AI service unavailable.",
+            statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+
+    AiOrderReviewResponse? review;
+    using (response)
+    {
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            await lifecycleService.FailAsync(
+                task.AgentTaskId,
+                $"Order Agent returned HTTP {(int)response.StatusCode}.",
+                cancellationToken);
+            eventHub.Publish("agent-task-failed", new { agentTaskId = task.AgentTaskId });
+            return Results.Content(body, "application/json", statusCode: (int)response.StatusCode);
+        }
+
+        try
+        {
+            review = System.Text.Json.JsonSerializer.Deserialize<AiOrderReviewResponse>(
+                body,
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            review = null;
+        }
+
+        if (review is null || review.OrderId != request.OrderId)
+        {
+            await lifecycleService.FailAsync(
+                task.AgentTaskId,
+                "AI service returned an invalid order review.",
+                cancellationToken);
+            eventHub.Publish("agent-task-failed", new { agentTaskId = task.AgentTaskId });
+            return Results.Problem(
+                title: "AI service returned an invalid order review.",
+                statusCode: StatusCodes.Status502BadGateway);
+        }
+    }
+
+    await lifecycleService.CompleteAsync(task.AgentTaskId, cancellationToken);
+    eventHub.Publish("agent-task-completed", new { agentTaskId = task.AgentTaskId, orderId = request.OrderId });
+    return Results.Ok(new CopilotOrderReviewResponse(review, task.AgentTaskId));
+})
+    .WithName("ReviewOrderWithAgent")
+    .WithSummary("Request a read-only AI review of an order.")
+    .WithDescription("Returns an evidence-based review from backend order context. The agent cannot create, validate, approve, or change orders.")
+    .Produces<CopilotOrderReviewResponse>()
+    .Produces(StatusCodes.Status400BadRequest)
+    .Produces(StatusCodes.Status404NotFound)
+    .Produces(StatusCodes.Status502BadGateway)
+    .Produces(StatusCodes.Status503ServiceUnavailable)
+    .RequireAuthorization("Operator");
+
 app.MapPost("/api/v1/evaluations", async (
     EvaluationProxyRequest request,
     IHttpClientFactory httpClientFactory,
@@ -668,6 +798,44 @@ public sealed record AgentTaskFailureRequest(string Reason);
 public sealed record HumanReviewRequest(string Reviewer, string Decision, string Notes);
 public sealed record DevTokenRequest(string UserName, string Role);
 public sealed record CopilotInvestigationRequest(Guid ShipmentId, string CorrelationId);
+/// <summary>Requests a read-only AI review of an existing order.</summary>
+public sealed record CopilotOrderReviewRequest(Guid OrderId, string CorrelationId);
+/// <summary>Provides the backend-authoritative order context to the AI service.</summary>
+public sealed record AiOrderReviewRequest(
+    Guid OrderId,
+    Guid AgentTaskId,
+    string CorrelationId,
+    AiOrderReviewContext Context);
+/// <summary>Contains validated order facts used for an AI review.</summary>
+public sealed record AiOrderReviewContext(
+    Guid OrderId,
+    string OrderNumber,
+    string Status,
+    string CustomerName,
+    IReadOnlyList<string> ValidationErrors,
+    IReadOnlyList<AiOrderReviewItem> Items);
+/// <summary>Contains one product and quantity from the reviewed order.</summary>
+public sealed record AiOrderReviewItem(Guid ProductId, string ProductName, string ProductSku, int Quantity);
+/// <summary>Represents the read-only review returned by the Order Agent.</summary>
+public sealed record AiOrderReviewResponse(
+    Guid OrderId,
+    string OrderNumber,
+    string Status,
+    string CustomerName,
+    bool ValidationPassed,
+    string[] ValidationErrors,
+    string[] Findings,
+    string[] Evidence,
+    string RecommendedNextStep,
+    bool InventoryChecked,
+    string AgentVersion,
+    string PromptVersion,
+    string ModelIdentifier,
+    int InputTokens,
+    int OutputTokens,
+    double EstimatedCost);
+/// <summary>Returns the AI order review together with its tracked agent task.</summary>
+public sealed record CopilotOrderReviewResponse(AiOrderReviewResponse Review, Guid AgentTaskId);
 public sealed record EvaluationProxyRequest(
     Guid AgentTaskId,
     string ScenarioId,

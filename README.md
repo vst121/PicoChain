@@ -40,10 +40,12 @@ PicoChain is designed around four specialized agents:
 
 - **Orchestrator Agent:** Coordinates tasks and delegates work.
 - **Shipment Agent:** Investigates shipment issues and recommends resolutions.
-- **Order Agent:** Validates orders and identifies inconsistencies.
+- **Order Agent:** Reviews backend-authoritative order context, identifies inconsistencies, and recommends next steps without mutating business data.
 - **Integration Agent:** Analyzes external integrations and generates mapping and validation definitions.
 
-The initial implementation focuses on the Orchestrator and Shipment Agents.
+The shipment workflow uses the Orchestrator and Shipment Agents. Phase 7 adds the read-only Order Agent review.
+
+On the Orders page, an Operator or Manager can request an AI review for an existing order. The backend supplies canonical order facts and validation findings; the Order Agent returns evidence and a recommended next step, but cannot create, validate, approve, or change orders. Inventory is not included in the review, so operators must use the backend validation workflow and confirm stock separately before fulfillment.
 
 ## Primary Workflow
 

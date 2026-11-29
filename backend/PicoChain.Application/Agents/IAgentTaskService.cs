@@ -13,4 +13,10 @@ public interface IAgentTaskService
         string correlationId,
         string? traceId,
         CancellationToken cancellationToken = default);
+
+    Task<AgentTaskCreatedResult> CreateOrderReviewAsync(
+        Guid orderId,
+        string correlationId,
+        string? traceId,
+        CancellationToken cancellationToken = default);
 }

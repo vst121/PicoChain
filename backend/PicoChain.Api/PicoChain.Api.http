@@ -26,3 +26,23 @@ Accept: application/json
 ### Validate a missing order
 POST {{baseUrl}}/api/v1/orders/00000000-0000-0000-0000-000000000000/validate
 Accept: application/json
+
+### Request a read-only Order Agent review (replace the token and order ID)
+POST {{baseUrl}}/api/v1/copilot/review-order
+Authorization: Bearer replace-with-operator-jwt
+Content-Type: application/json
+
+{
+  "orderId": "00000000-0000-0000-0000-000000000001",
+  "correlationId": "order-review-manual-test"
+}
+
+### Review a missing order
+POST {{baseUrl}}/api/v1/copilot/review-order
+Authorization: Bearer replace-with-operator-jwt
+Content-Type: application/json
+
+{
+  "orderId": "00000000-0000-0000-0000-000000000000",
+  "correlationId": "order-review-missing-test"
+}

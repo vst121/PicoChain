@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using PicoChain.Application.Agents;
 
 namespace PicoChain.Tests;
 
@@ -126,6 +127,75 @@ public sealed class ApiContractTests : IClassFixture<PicoChainApiFactory>
         Assert.Contains(records, item => item.GetProperty("agentTaskId").GetGuid() == secondTaskId);
     }
 
+    [Fact]
+    public async Task Order_review_creates_a_tracked_read_only_agent_task()
+    {
+        var orderId = Guid.NewGuid();
+        var taskId = Guid.NewGuid();
+        var task = new AgentTaskCreatedResult(Guid.NewGuid(), taskId, "Order Agent", "Created");
+        var context = new OrderReviewAgentContext(
+            orderId,
+            "ORD-2001",
+            "Validated",
+            "Northwind",
+            [],
+            [new OrderReviewAgentItem(Guid.NewGuid(), "Thermal Packaging", "TP-01", 2)]);
+        var aiResponse = $$"""
+            {
+              "orderId": "{{orderId}}",
+              "orderNumber": "ORD-2001",
+              "status": "Validated",
+              "customerName": "Northwind",
+              "validationPassed": true,
+              "validationErrors": [],
+              "findings": ["The order passed backend validation."],
+              "evidence": ["status=Validated"],
+              "recommendedNextStep": "Confirm inventory before fulfillment.",
+              "inventoryChecked": false,
+              "agentVersion": "order-agent-test",
+              "promptVersion": "order-review-test",
+              "modelIdentifier": "openai:gpt-test",
+              "inputTokens": 10,
+              "outputTokens": 5,
+              "estimatedCost": 0.001
+            }
+            """;
+        var lifecycle = new StubAgentTaskLifecycleService();
+        using var isolatedFactory = new PicoChainApiFactory();
+        var testClient = isolatedFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<IAgentTaskService>(new StubAgentTaskService(task));
+            services.AddSingleton<IAgentExecutionGateway>(new StubAgentExecutionGateway(context));
+            services.AddSingleton<IAgentTaskLifecycleService>(lifecycle);
+            services.AddHttpClient("ai-service")
+                .ConfigurePrimaryHttpMessageHandler(() => new StubHttpMessageHandler(aiResponse));
+        })).CreateClient();
+
+        using var tokenRequest = new StringContent(
+            """{"userName":"test-operator","role":"Operator"}""",
+            Encoding.UTF8,
+            "application/json");
+        using var tokenResponse = await testClient.PostAsync("/auth/dev-token", tokenRequest);
+        using var tokenBody = System.Text.Json.JsonDocument.Parse(await tokenResponse.Content.ReadAsStringAsync());
+        testClient.DefaultRequestHeaders.Add(
+            "Authorization",
+            $"Bearer {tokenBody.RootElement.GetProperty("accessToken").GetString()}");
+        using var request = new StringContent(
+            $$"""{"orderId":"{{orderId}}","correlationId":"order-review-contract-test"}""",
+            Encoding.UTF8,
+            "application/json");
+
+        using var response = await testClient.PostAsync("/api/v1/copilot/review-order", request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var result = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(taskId, result.RootElement.GetProperty("agentTaskId").GetGuid());
+        Assert.Equal(orderId, result.RootElement.GetProperty("review").GetProperty("orderId").GetGuid());
+        Assert.False(result.RootElement.GetProperty("review").GetProperty("inventoryChecked").GetBoolean());
+        Assert.True(lifecycle.Started);
+        Assert.True(lifecycle.Completed);
+    }
+
     private sealed class StubHttpMessageHandler(string content) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
@@ -135,5 +205,64 @@ public sealed class ApiContractTests : IClassFixture<PicoChainApiFactory>
             {
                 Content = new StringContent(content, Encoding.UTF8, "application/json")
             });
+    }
+
+    private sealed class StubAgentTaskService(AgentTaskCreatedResult result) : IAgentTaskService
+    {
+        public Task<AgentTaskCreatedResult> CreateShipmentInvestigationAsync(
+            Guid shipmentId,
+            string correlationId,
+            string? traceId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(result);
+
+        public Task<AgentTaskCreatedResult> CreateOrderReviewAsync(
+            Guid orderId,
+            string correlationId,
+            string? traceId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(result);
+    }
+
+    private sealed class StubAgentExecutionGateway(OrderReviewAgentContext context) : IAgentExecutionGateway
+    {
+        public Task<ShipmentAgentContext?> GetShipmentContextAsync(
+            Guid shipmentId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<ShipmentAgentContext?>(null);
+
+        public Task<OrderReviewAgentContext?> GetOrderReviewContextAsync(
+            Guid orderId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<OrderReviewAgentContext?>(context.OrderId == orderId ? context : null);
+
+        public Task<ActionProposalResult?> SubmitRecommendationAsync(
+            AgentRecommendation recommendation,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<ActionProposalResult?>(null);
+    }
+
+    private sealed class StubAgentTaskLifecycleService : IAgentTaskLifecycleService
+    {
+        public bool Started { get; private set; }
+        public bool Completed { get; private set; }
+
+        public Task<bool> StartAsync(Guid agentTaskId, CancellationToken cancellationToken = default)
+        {
+            Started = true;
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> CompleteAsync(Guid agentTaskId, CancellationToken cancellationToken = default)
+        {
+            Completed = true;
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> FailAsync(
+            Guid agentTaskId,
+            string reason,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
     }
 }

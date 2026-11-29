@@ -55,4 +55,53 @@ public sealed class AgentTaskService(PicoChainDbContext dbContext) : IAgentTaskS
             agentTask.AgentName,
             agentTask.Status.ToString());
     }
+
+    public async Task<AgentTaskCreatedResult> CreateOrderReviewAsync(
+        Guid orderId,
+        string correlationId,
+        string? traceId,
+        CancellationToken cancellationToken = default)
+    {
+        var orderExists = await dbContext.Orders
+            .AnyAsync(item => item.Id == orderId, cancellationToken);
+
+        if (!orderExists)
+        {
+            throw new InvalidOperationException($"Order {orderId} was not found.");
+        }
+
+        var operationalTask = new OperationalTask
+        {
+            TaskType = "OrderReview",
+            Description = $"Review order {orderId}"
+        };
+        var agentTask = new AgentTask
+        {
+            OperationalTaskId = operationalTask.Id,
+            AgentName = "Order Agent",
+            TaskType = "OrderReview",
+            CorrelationId = correlationId,
+            TraceId = traceId
+        };
+
+        dbContext.OperationalTasks.Add(operationalTask);
+        dbContext.AgentTasks.Add(agentTask);
+        dbContext.AuditRecords.Add(new AuditRecord
+        {
+            Action = "AgentTaskCreated",
+            EntityType = nameof(AgentTask),
+            EntityId = agentTask.Id,
+            CorrelationId = correlationId,
+            Actor = "system",
+            DetailsJson = System.Text.Json.JsonSerializer.Serialize(new { orderId })
+        });
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        return new AgentTaskCreatedResult(
+            operationalTask.Id,
+            agentTask.Id,
+            agentTask.AgentName,
+            agentTask.Status.ToString());
+    }
 }

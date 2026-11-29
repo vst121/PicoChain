@@ -29,10 +29,12 @@ from app.evaluation.dataset_runner import evaluate_dataset
 from app.evaluation.reviews import HumanReview
 from app.models.evaluation import EvaluationRequest
 from app.models.investigation import InvestigationRequest
+from app.models.order_review import OrderReviewRequest
 from app.services.evaluator import compare_evaluations, evaluate_investigation
 from app.services.event_consumer import consume_shipment_delays
 from app.services.investigator import ShipmentInvestigator
 from app.services.orchestrator import Orchestrator
+from app.services.order_agent import OrderAgent
 from app.services.settings import settings
 from app.tools.action_tools import ActionProposalTool
 
@@ -108,6 +110,7 @@ if settings.llm_provider != "none":
 FastAPIInstrumentor.instrument_app(app, meter_provider=meter_provider)
 HTTPXClientInstrumentor().instrument(meter_provider=meter_provider)
 investigator = ShipmentInvestigator(settings)
+order_agent = OrderAgent(settings)
 orchestrator = Orchestrator(investigator)
 action_tool = ActionProposalTool(settings.backend_url)
 
@@ -144,6 +147,21 @@ async def investigate(request: InvestigationRequest) -> dict[str, object]:
         response["proposalId"] = proposal.get("proposalId")
         response["approvalRequestId"] = proposal.get("approvalRequestId")
     return response
+
+
+@app.post("/api/v1/order-reviews", status_code=200)
+async def review_order(request: OrderReviewRequest) -> dict[str, object]:
+    span = trace.get_current_span()
+    span.set_attribute("picochain.correlation_id", request.correlation_id)
+    span.set_attribute("picochain.order_id", str(request.order_id))
+    span.set_attribute("picochain.agent_task_id", str(request.agent_task_id))
+    try:
+        result = await order_agent.review(request)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    return result.model_dump(mode="json", by_alias=True)
 
 
 @app.post("/api/v1/evaluations", status_code=200)

@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     langfuse_secret_key: str | None = None
     prompt_version: str = "shipment-investigation-v1"
     agent_version: str = "shipment-agent-v1"
+    order_agent_version: str = "order-agent-v1"
+    order_prompt_version: str = "order-review-v1"
     model_cost_per_1k_input_tokens: float = 0.0
     model_cost_per_1k_output_tokens: float = 0.0
 

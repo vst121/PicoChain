@@ -15,6 +15,14 @@ public sealed record ShipmentAgentContext(
 
 public sealed record ShipmentContextOrderItem(Guid ProductId, string ProductName, string ProductSku, int Quantity);
 public sealed record ShipmentContextEvent(string Type, DateTimeOffset OccurredAt, string Description);
+public sealed record OrderReviewAgentContext(
+    Guid OrderId,
+    string OrderNumber,
+    string Status,
+    string CustomerName,
+    IReadOnlyList<string> ValidationErrors,
+    IReadOnlyList<OrderReviewAgentItem> Items);
+public sealed record OrderReviewAgentItem(Guid ProductId, string ProductName, string ProductSku, int Quantity);
 
 public sealed record AgentRecommendation(
     Guid AgentTaskId,
@@ -27,5 +35,6 @@ public sealed record ActionProposalResult(Guid ProposalId, Guid ApprovalRequestI
 public interface IAgentExecutionGateway
 {
     Task<ShipmentAgentContext?> GetShipmentContextAsync(Guid shipmentId, CancellationToken cancellationToken = default);
+    Task<OrderReviewAgentContext?> GetOrderReviewContextAsync(Guid orderId, CancellationToken cancellationToken = default);
     Task<ActionProposalResult?> SubmitRecommendationAsync(AgentRecommendation recommendation, CancellationToken cancellationToken = default);
 }
