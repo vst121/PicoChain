@@ -6,6 +6,12 @@ PicoChain is an independent, AI-native logistics platform that uses specialized 
 
 The project demonstrates production-oriented Agentic AI engineering combined with enterprise software architecture, event-driven systems, and end-to-end observability.
 
+## Login Page
+
+The login screen provides access to the local logistics workspace.
+
+![PicoChain login page](docs/images/login-page.png)
+
 ## Core Capabilities
 
 - **Logistics Management:** Customers, orders, shipments, carriers, and shipment events.
