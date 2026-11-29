@@ -115,7 +115,7 @@ investigator = ShipmentInvestigator(settings)
 order_agent = OrderAgent(settings)
 integration_agent = IntegrationAgent(settings)
 orchestrator = Orchestrator(investigator)
-action_tool = ActionProposalTool(settings.backend_url)
+action_tool = ActionProposalTool(settings.backend_url, settings.agent_gateway_token)
 
 
 @app.get("/health")

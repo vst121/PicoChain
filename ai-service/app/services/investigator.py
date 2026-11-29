@@ -21,7 +21,7 @@ class ShipmentInvestigator:
         self.settings = settings
         self.telemetry = telemetry if telemetry is not None else AgentMetrics()
         self.agent: Agent | None = None
-        self.context_tool = ShipmentContextTool(settings.backend_url)
+        self.context_tool = ShipmentContextTool(settings.backend_url, settings.agent_gateway_token)
 
     async def investigate(self, shipment_id: UUID) -> InvestigationResult:
         started = time.perf_counter()

@@ -8,6 +8,7 @@ namespace PicoChain.Tests;
 internal static class TestAuthTokenFactory
 {
     public const string SigningKey = "picochain-test-signing-key-not-for-production";
+    public const string AgentGatewayToken = "picochain-test-agent-gateway-token-not-for-production";
 
     public static string Create(string userName, string role)
     {

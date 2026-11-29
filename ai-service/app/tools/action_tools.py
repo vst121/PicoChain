@@ -5,13 +5,20 @@ from uuid import UUID
 import httpx
 
 from app.models.investigation import InvestigationResult
+from app.tools.agent_gateway_auth import agent_gateway_headers
 
 
 class ActionProposalTool:
     """Submits agent recommendations to the governed backend gateway."""
 
-    def __init__(self, backend_url: str, timeout: float = 15.0) -> None:
+    def __init__(
+        self,
+        backend_url: str,
+        agent_gateway_token: str | None = None,
+        timeout: float = 15.0,
+    ) -> None:
         self.backend_url = backend_url
+        self.agent_gateway_token = agent_gateway_token
         self.timeout = timeout
 
     async def submit_shipment_status_update(
@@ -28,7 +35,11 @@ class ActionProposalTool:
             "evidenceSummary": evidence_summary,
         }
         async with httpx.AsyncClient(base_url=self.backend_url, timeout=self.timeout) as client:
-            response = await client.post("/internal/agent-gateway/recommendations", json=payload)
+            response = await client.post(
+                "/internal/agent-gateway/recommendations",
+                json=payload,
+                headers=agent_gateway_headers(self.agent_gateway_token),
+            )
             response.raise_for_status()
             return response.json()
 
@@ -60,6 +71,10 @@ class ActionProposalTool:
             "evidenceSummary": "; ".join(result.evidence),
         }
         async with httpx.AsyncClient(base_url=self.backend_url, timeout=self.timeout) as client:
-            response = await client.post("/internal/agent-gateway/recommendations", json=payload)
+            response = await client.post(
+                "/internal/agent-gateway/recommendations",
+                json=payload,
+                headers=agent_gateway_headers(self.agent_gateway_token),
+            )
             response.raise_for_status()
             return response.json()

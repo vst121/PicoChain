@@ -16,11 +16,13 @@ using PicoChain.Application.Monitoring;
 using PicoChain.Infrastructure.Agents;
 using PicoChain.Infrastructure.Messaging;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.IdentityModel.Tokens;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using System.Diagnostics;
+using PicoChain.Api.Authentication;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -66,6 +68,12 @@ if (string.IsNullOrWhiteSpace(authSigningKey) || Encoding.UTF8.GetByteCount(auth
 var authIssuer = authConfig["Issuer"] ?? "picochain-local";
 var authAudience = authConfig["Audience"] ?? "picochain-api";
 var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(authSigningKey));
+const string agentGatewayScheme = "AgentGateway";
+var agentGatewayToken = builder.Configuration["AgentGateway:Token"];
+if (string.IsNullOrWhiteSpace(agentGatewayToken) || Encoding.UTF8.GetByteCount(agentGatewayToken) < 32)
+{
+    throw new InvalidOperationException("AgentGateway:Token must be configured with at least 32 bytes.");
+}
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
 {
     options.TokenValidationParameters = new TokenValidationParameters
@@ -79,11 +87,17 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
         ValidateLifetime = true,
         RoleClaimType = ClaimTypes.Role,
     };
-});
+}).AddScheme<AuthenticationSchemeOptions, AgentGatewayAuthenticationHandler>(
+    agentGatewayScheme,
+    _ => { });
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("Operator", policy => policy.RequireRole("Operator", "Manager"));
     options.AddPolicy("Manager", policy => policy.RequireRole("Manager"));
+    options.AddPolicy("AgentGateway", policy => policy
+        .AddAuthenticationSchemes(agentGatewayScheme)
+        .RequireAuthenticatedUser()
+        .RequireRole("AgentService"));
 });
 builder.Services.AddCors(options => options.AddPolicy("frontend", policy =>
     policy.WithOrigins(builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? ["http://localhost:4200"])
@@ -863,7 +877,7 @@ app.MapGet("/internal/agent-gateway/shipments/{id:guid}/context", async (
 {
     var context = await gateway.GetShipmentContextAsync(id, cancellationToken);
     return context is null ? Results.NotFound() : Results.Ok(context);
-});
+}).RequireAuthorization("AgentGateway");
 
 app.MapPost("/internal/agent-gateway/recommendations", async (
     AgentRecommendation recommendation,
@@ -872,7 +886,7 @@ app.MapPost("/internal/agent-gateway/recommendations", async (
 {
     var result = await gateway.SubmitRecommendationAsync(recommendation, cancellationToken);
     return result is null ? Results.NotFound() : Results.Created($"/api/v1/action-proposals/{result.ProposalId}", result);
-});
+}).RequireAuthorization("AgentGateway");
 
 app.MapPost("/api/v1/approvals/{id:guid}/reject", async (
     Guid id,

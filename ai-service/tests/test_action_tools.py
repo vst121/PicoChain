@@ -14,6 +14,7 @@ async def test_action_proposal_tool_posts_structured_status_update(monkeypatch):
     class MockTransport(httpx.AsyncBaseTransport):
         async def handle_async_request(self, request):
             captured["payload"] = request.content
+            captured["gateway_token"] = request.headers.get("X-PicoChain-Agent-Token")
             return httpx.Response(201, json={"status": "Proposed"})
 
     original_client = httpx.AsyncClient
@@ -23,12 +24,13 @@ async def test_action_proposal_tool_posts_structured_status_update(monkeypatch):
         return original_client(*args, **kwargs)
 
     monkeypatch.setattr(httpx, "AsyncClient", client_factory)
-    await ActionProposalTool("http://backend").submit_shipment_status_update(
+    await ActionProposalTool("http://backend", "test-agent-gateway-token").submit_shipment_status_update(
         uuid4(), uuid4(), "InTransit", "Traffic evidence")
 
     assert b'"actionType":"UpdateShipmentStatus"' in captured["payload"]
     assert b'newStatus' in captured["payload"]
     assert b'InTransit' in captured["payload"]
+    assert captured["gateway_token"] == "test-agent-gateway-token"
 
 
 @pytest.mark.asyncio
@@ -56,7 +58,7 @@ async def test_investigation_recommendation_creates_approved_action_proposal(mon
         decision_summary="No collection event was reported.",
     )
 
-    await ActionProposalTool("http://backend").submit_investigation_recommendation(
+    await ActionProposalTool("http://backend", "test-agent-gateway-token").submit_investigation_recommendation(
         uuid4(), result.shipment_id, result)
 
     assert b'"actionType":"CarrierContact"' in captured["payload"]

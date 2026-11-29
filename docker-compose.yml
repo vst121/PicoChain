@@ -12,6 +12,7 @@ services:
       RabbitMq__UserName: picochain
       RabbitMq__Password: development-only
       AiService__BaseUrl: http://ai-service:8000
+      AgentGateway__Token: ${PICOCHAIN_AGENT_GATEWAY_TOKEN:-picochain-development-agent-gateway-token-32chars}
       OpenTelemetry__Endpoint: ${PICOCHAIN_OTLP_ENDPOINT:-http://aspire-dashboard:18889}
       OpenTelemetry__SigNozEndpoint: ${PICOCHAIN_SIGNOZ_OTLP_ENDPOINT:-}
       OpenTelemetry__SigNozDashboardUrl: ${PICOCHAIN_SIGNOZ_DASHBOARD_URL:-}
@@ -41,6 +42,7 @@ services:
       dockerfile: Dockerfile
     environment:
       PICOCHAIN_BACKEND_URL: http://backend:8080
+      PICOCHAIN_AGENT_GATEWAY_TOKEN: ${PICOCHAIN_AGENT_GATEWAY_TOKEN:-picochain-development-agent-gateway-token-32chars}
       PICOCHAIN_LLM_PROVIDER: ${PICOCHAIN_LLM_PROVIDER:-none}
       PICOCHAIN_LLM_MODEL: ${PICOCHAIN_LLM_MODEL:-openai:gpt-4o-mini}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using PicoChain.Api.Authentication;
 using PicoChain.Application.Approvals;
 using PicoChain.Application.Agents;
 
@@ -47,6 +48,63 @@ public sealed class ApiContractTests : IClassFixture<PicoChainApiFactory>
             "application/json");
 
         using var response = await client.PostAsync("/auth/dev-token", request);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Internal_agent_gateway_rejects_requests_without_service_token()
+    {
+        using var isolatedFactory = new PicoChainApiFactory();
+        using var testClient = isolatedFactory.CreateClient();
+
+        using var contextResponse = await testClient.GetAsync(
+            $"/internal/agent-gateway/shipments/{Guid.NewGuid()}/context");
+        using var recommendationRequest = new StringContent(
+            $$"""
+            {
+              "agentTaskId": "{{Guid.NewGuid()}}",
+              "actionType": "CarrierContact",
+              "parametersJson": "{}",
+              "evidenceSummary": "Test evidence"
+            }
+            """,
+            Encoding.UTF8,
+            "application/json");
+        using var recommendationResponse = await testClient.PostAsync(
+            "/internal/agent-gateway/recommendations",
+            recommendationRequest);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, contextResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, recommendationResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task Internal_agent_gateway_rejects_an_invalid_service_token()
+    {
+        using var isolatedFactory = new PicoChainApiFactory();
+        using var testClient = isolatedFactory.CreateClient();
+        testClient.DefaultRequestHeaders.Add(
+            AgentGatewayAuthenticationHandler.HeaderName,
+            "incorrect-agent-gateway-token");
+
+        using var response = await testClient.GetAsync(
+            $"/internal/agent-gateway/shipments/{Guid.NewGuid()}/context");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Internal_agent_gateway_accepts_the_configured_service_token()
+    {
+        using var isolatedFactory = new PicoChainApiFactory();
+        using var testClient = isolatedFactory.CreateClient();
+        testClient.DefaultRequestHeaders.Add(
+            AgentGatewayAuthenticationHandler.HeaderName,
+            TestAuthTokenFactory.AgentGatewayToken);
+
+        using var response = await testClient.GetAsync(
+            $"/internal/agent-gateway/shipments/{Guid.NewGuid()}/context");
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
