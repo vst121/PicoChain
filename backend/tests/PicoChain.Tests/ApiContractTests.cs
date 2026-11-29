@@ -196,6 +196,104 @@ public sealed class ApiContractTests : IClassFixture<PicoChainApiFactory>
         Assert.True(lifecycle.Completed);
     }
 
+    [Fact]
+    public async Task Integration_analysis_is_manager_authorized_and_tracks_the_agent_task()
+    {
+        var taskId = Guid.NewGuid();
+        var task = new AgentTaskCreatedResult(Guid.NewGuid(), taskId, "Integration Agent", "Created");
+        var aiResponse = """
+            {
+              "integrationName": "Northwind Partner",
+              "targetResource": "Order",
+              "mappings": [
+                {
+                  "sourcePath": "order_no",
+                  "targetField": "orderNumber",
+                  "transformations": [{ "operation": "trim", "arguments": {} }],
+                  "confidence": 0.95,
+                  "rationale": "Partner field contains the order number."
+                }
+              ],
+              "validationRules": [],
+              "testCases": [],
+              "findings": [],
+              "redactedValueCount": 1,
+              "agentVersion": "integration-agent-test",
+              "promptVersion": "integration-prompt-test",
+              "modelIdentifier": "openai:gpt-test",
+              "inputTokens": 20,
+              "outputTokens": 10,
+              "estimatedCost": 0.001
+            }
+            """;
+        var lifecycle = new StubAgentTaskLifecycleService();
+        using var isolatedFactory = new PicoChainApiFactory();
+        var testClient = isolatedFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<IAgentTaskService>(new StubAgentTaskService(task));
+            services.AddSingleton<IAgentTaskLifecycleService>(lifecycle);
+            services.AddHttpClient("ai-service")
+                .ConfigurePrimaryHttpMessageHandler(() => new StubHttpMessageHandler(aiResponse));
+        })).CreateClient();
+
+        using var tokenRequest = new StringContent(
+            """{"userName":"test-manager","role":"Manager"}""",
+            Encoding.UTF8,
+            "application/json");
+        using var tokenResponse = await testClient.PostAsync("/auth/dev-token", tokenRequest);
+        using var tokenBody = System.Text.Json.JsonDocument.Parse(await tokenResponse.Content.ReadAsStringAsync());
+        testClient.DefaultRequestHeaders.Add(
+            "Authorization",
+            $"Bearer {tokenBody.RootElement.GetProperty("accessToken").GetString()}");
+        using var request = new StringContent(
+            """
+            {
+              "integrationName": "Northwind Partner",
+              "targetResource": "Order",
+              "correlationId": "integration-contract-test",
+              "apiSpecification": {
+                "openapi": "3.0.3",
+                "paths": { "/orders": { "post": {} } }
+              },
+              "samplePayloads": [{ "order_no": "ORD-1" }]
+            }
+            """,
+            Encoding.UTF8,
+            "application/json");
+
+        using var response = await testClient.PostAsync("/api/v1/copilot/analyze-integration", request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var result = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(taskId, result.RootElement.GetProperty("agentTaskId").GetGuid());
+        Assert.Equal(
+            "orderNumber",
+            result.RootElement.GetProperty("analysis").GetProperty("mappings")[0].GetProperty("targetField").GetString());
+        Assert.True(lifecycle.Started);
+        Assert.True(lifecycle.Completed);
+    }
+
+    [Fact]
+    public async Task Integration_analysis_rejects_operator_role()
+    {
+        using var isolatedFactory = new PicoChainApiFactory();
+        var testClient = isolatedFactory.CreateClient();
+        using var tokenRequest = new StringContent(
+            """{"userName":"test-operator","role":"Operator"}""",
+            Encoding.UTF8,
+            "application/json");
+        using var tokenResponse = await testClient.PostAsync("/auth/dev-token", tokenRequest);
+        using var tokenBody = System.Text.Json.JsonDocument.Parse(await tokenResponse.Content.ReadAsStringAsync());
+        testClient.DefaultRequestHeaders.Add(
+            "Authorization",
+            $"Bearer {tokenBody.RootElement.GetProperty("accessToken").GetString()}");
+        using var request = new StringContent("{}", Encoding.UTF8, "application/json");
+
+        using var response = await testClient.PostAsync("/api/v1/copilot/analyze-integration", request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
     private sealed class StubHttpMessageHandler(string content) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
@@ -218,6 +316,13 @@ public sealed class ApiContractTests : IClassFixture<PicoChainApiFactory>
 
         public Task<AgentTaskCreatedResult> CreateOrderReviewAsync(
             Guid orderId,
+            string correlationId,
+            string? traceId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(result);
+
+        public Task<AgentTaskCreatedResult> CreateIntegrationAnalysisAsync(
+            string integrationName,
             string correlationId,
             string? traceId,
             CancellationToken cancellationToken = default) =>

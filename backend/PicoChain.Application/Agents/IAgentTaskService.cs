@@ -19,4 +19,10 @@ public interface IAgentTaskService
         string correlationId,
         string? traceId,
         CancellationToken cancellationToken = default);
+
+    Task<AgentTaskCreatedResult> CreateIntegrationAnalysisAsync(
+        string integrationName,
+        string correlationId,
+        string? traceId,
+        CancellationToken cancellationToken = default);
 }

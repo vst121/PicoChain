@@ -107,4 +107,23 @@ public sealed class OrderValidationTests
         Assert.Equal("order-review-correlation", audit.CorrelationId);
         Assert.Contains(order.Id.ToString(), audit.DetailsJson);
     }
+
+    [Fact]
+    public async Task Integration_analysis_task_is_tracked_and_audited()
+    {
+        var options = new DbContextOptionsBuilder<PicoChainDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var db = new PicoChainDbContext(options);
+
+        var result = await new AgentTaskService(db)
+            .CreateIntegrationAnalysisAsync("Northwind Partner", "integration-correlation", "trace-test");
+
+        var agentTask = await db.AgentTasks.SingleAsync(item => item.Id == result.AgentTaskId);
+        var audit = await db.AuditRecords.SingleAsync(item => item.EntityId == result.AgentTaskId);
+        Assert.Equal("Integration Agent", agentTask.AgentName);
+        Assert.Equal("IntegrationAnalysis", agentTask.TaskType);
+        Assert.Equal("integration-correlation", audit.CorrelationId);
+        Assert.Contains("Northwind Partner", audit.DetailsJson);
+    }
 }

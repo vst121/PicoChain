@@ -46,3 +46,26 @@ Content-Type: application/json
   "orderId": "00000000-0000-0000-0000-000000000000",
   "correlationId": "order-review-missing-test"
 }
+
+### Analyze a partner integration (Manager token required)
+POST {{baseUrl}}/api/v1/copilot/analyze-integration
+Authorization: Bearer replace-with-manager-jwt
+Content-Type: application/json
+
+{
+  "integrationName": "Northwind Partner",
+  "targetResource": "Order",
+  "correlationId": "integration-manual-test",
+  "apiSpecification": {
+    "openapi": "3.0.3",
+    "info": { "title": "Partner Orders API", "version": "1.0.0" },
+    "paths": {
+      "/orders": {
+        "post": { "summary": "Create a partner order" }
+      }
+    }
+  },
+  "samplePayloads": [
+    { "order_no": "ORD-1001", "email": "buyer@example.com", "quantity": 2 }
+  ]
+}

@@ -104,4 +104,45 @@ public sealed class AgentTaskService(PicoChainDbContext dbContext) : IAgentTaskS
             agentTask.AgentName,
             agentTask.Status.ToString());
     }
+
+    public async Task<AgentTaskCreatedResult> CreateIntegrationAnalysisAsync(
+        string integrationName,
+        string correlationId,
+        string? traceId,
+        CancellationToken cancellationToken = default)
+    {
+        var operationalTask = new OperationalTask
+        {
+            TaskType = "IntegrationAnalysis",
+            Description = $"Analyze integration {integrationName}"
+        };
+        var agentTask = new AgentTask
+        {
+            OperationalTaskId = operationalTask.Id,
+            AgentName = "Integration Agent",
+            TaskType = "IntegrationAnalysis",
+            CorrelationId = correlationId,
+            TraceId = traceId
+        };
+
+        dbContext.OperationalTasks.Add(operationalTask);
+        dbContext.AgentTasks.Add(agentTask);
+        dbContext.AuditRecords.Add(new AuditRecord
+        {
+            Action = "AgentTaskCreated",
+            EntityType = nameof(AgentTask),
+            EntityId = agentTask.Id,
+            CorrelationId = correlationId,
+            Actor = "system",
+            DetailsJson = System.Text.Json.JsonSerializer.Serialize(new { integrationName })
+        });
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        return new AgentTaskCreatedResult(
+            operationalTask.Id,
+            agentTask.Id,
+            agentTask.AgentName,
+            agentTask.Status.ToString());
+    }
 }

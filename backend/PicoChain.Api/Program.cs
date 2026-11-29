@@ -417,6 +417,171 @@ app.MapPost("/api/v1/copilot/review-order", async (
     .Produces(StatusCodes.Status503ServiceUnavailable)
     .RequireAuthorization("Operator");
 
+app.MapPost("/api/v1/copilot/analyze-integration", async (
+    IntegrationAnalysisRequest request,
+    IHttpClientFactory httpClientFactory,
+    IAgentTaskService agentTaskService,
+    IAgentTaskLifecycleService lifecycleService,
+    RealtimeEventHub eventHub,
+    CancellationToken cancellationToken) =>
+{
+    var integrationName = request.IntegrationName?.Trim();
+    var correlationId = request.CorrelationId?.Trim();
+    if (string.IsNullOrWhiteSpace(integrationName) || integrationName.Length > 100)
+        return Results.BadRequest(new { error = "An integration name of 1 to 100 characters is required." });
+    if (string.IsNullOrWhiteSpace(correlationId) || correlationId.Length > 128)
+        return Results.BadRequest(new { error = "A correlation ID of 1 to 128 characters is required." });
+    if (request.TargetResource is not ("Order" or "Shipment"))
+        return Results.BadRequest(new { error = "Target resource must be Order or Shipment." });
+    var allowedTargetFields = request.TargetResource == "Order"
+        ? new HashSet<string>(StringComparer.Ordinal) { "orderNumber", "customerId", "items[].productId", "items[].quantity" }
+        : new HashSet<string>(StringComparer.Ordinal) { "shipmentNumber", "orderId", "carrierId", "status", "events[].eventType", "events[].occurredAt", "events[].description" };
+    var allowedTransformations = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "identity", "trim", "parse_uuid", "parse_integer", "parse_iso_datetime", "map_enum", "manual_review"
+    };
+    if (request.ApiSpecification.ValueKind != System.Text.Json.JsonValueKind.Object ||
+        !request.ApiSpecification.TryGetProperty("openapi", out var openApiVersion) ||
+        openApiVersion.ValueKind != System.Text.Json.JsonValueKind.String ||
+        openApiVersion.GetString() is not { } version ||
+        !version.StartsWith("3.", StringComparison.Ordinal) ||
+        !request.ApiSpecification.TryGetProperty("paths", out var paths) ||
+        paths.ValueKind != System.Text.Json.JsonValueKind.Object ||
+        !paths.EnumerateObject().Any())
+    {
+        return Results.BadRequest(new { error = "A JSON OpenAPI 3.x document with at least one path is required." });
+    }
+
+    var samples = request.SamplePayloads;
+    if (samples is null or { Length: 0 or > 5 } ||
+        samples.Any(sample => sample.ValueKind != System.Text.Json.JsonValueKind.Object))
+    {
+        return Results.BadRequest(new { error = "Provide between 1 and 5 JSON object sample payloads." });
+    }
+
+    var specificationSize = Encoding.UTF8.GetByteCount(request.ApiSpecification.GetRawText());
+    var samplesSize = samples.Sum(sample => Encoding.UTF8.GetByteCount(sample.GetRawText()));
+    if (specificationSize > 100_000 || samplesSize > 50_000)
+        return Results.Problem(
+            title: "Integration analysis input exceeds the allowed size limits.",
+            statusCode: StatusCodes.Status413PayloadTooLarge);
+
+    var currentActivity = Activity.Current;
+    currentActivity?.SetTag("picochain.correlation_id", correlationId);
+    currentActivity?.SetTag("langfuse.trace.metadata.correlation_id", correlationId);
+    currentActivity?.SetTag("picochain.integration.name", integrationName);
+    currentActivity?.SetTag("picochain.integration.target_resource", request.TargetResource);
+    currentActivity?.SetTag("langfuse.trace.name", "integration-analysis");
+
+    var task = await agentTaskService.CreateIntegrationAnalysisAsync(
+        integrationName,
+        correlationId,
+        currentActivity?.TraceId.ToString(),
+        cancellationToken);
+    currentActivity?.SetTag("picochain.agent_task_id", task.AgentTaskId.ToString());
+    currentActivity?.SetTag("langfuse.trace.metadata.agent_task_id", task.AgentTaskId.ToString());
+    await lifecycleService.StartAsync(task.AgentTaskId, cancellationToken);
+    eventHub.Publish("agent-task-started", new { agentTaskId = task.AgentTaskId });
+
+    using var client = httpClientFactory.CreateClient("ai-service");
+    client.DefaultRequestHeaders.TryAddWithoutValidation("X-Correlation-ID", correlationId);
+    HttpResponseMessage response;
+    try
+    {
+        response = await client.PostAsJsonAsync(
+            "/api/v1/integration-analyses",
+            new AiIntegrationAnalysisRequest(
+                integrationName,
+                request.TargetResource,
+                correlationId,
+                task.AgentTaskId,
+                request.ApiSpecification,
+                samples),
+            cancellationToken);
+    }
+    catch (HttpRequestException)
+    {
+        await lifecycleService.FailAsync(task.AgentTaskId, "AI service unavailable.", cancellationToken);
+        eventHub.Publish("agent-task-failed", new { agentTaskId = task.AgentTaskId });
+        return Results.Problem(
+            title: "AI service unavailable.",
+            statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+
+    AiIntegrationAnalysisResponse? analysis;
+    using (response)
+    {
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            await lifecycleService.FailAsync(
+                task.AgentTaskId,
+                $"Integration Agent returned HTTP {(int)response.StatusCode}.",
+                cancellationToken);
+            eventHub.Publish("agent-task-failed", new { agentTaskId = task.AgentTaskId });
+            return Results.Content(body, "application/json", statusCode: (int)response.StatusCode);
+        }
+
+        try
+        {
+            analysis = System.Text.Json.JsonSerializer.Deserialize<AiIntegrationAnalysisResponse>(
+                body,
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            analysis = null;
+        }
+
+        if (analysis is null ||
+            analysis.IntegrationName != integrationName ||
+            analysis.TargetResource != request.TargetResource ||
+            analysis.Mappings is null ||
+            analysis.ValidationRules is null ||
+            analysis.TestCases is null ||
+            analysis.Findings is null ||
+            analysis.Mappings.Any(mapping =>
+                mapping is null ||
+                string.IsNullOrWhiteSpace(mapping.TargetField) ||
+                !allowedTargetFields.Contains(mapping.TargetField) ||
+                mapping.Transformations is null ||
+                mapping.Transformations.Any(step =>
+                    step is null ||
+                    string.IsNullOrWhiteSpace(step.Operation) ||
+                    !allowedTransformations.Contains(step.Operation) ||
+                    step.Arguments is null)) ||
+            analysis.TestCases.Any(testCase =>
+                testCase is null ||
+                testCase.Payload.ValueKind != System.Text.Json.JsonValueKind.Object))
+        {
+            await lifecycleService.FailAsync(
+                task.AgentTaskId,
+                "AI service returned an invalid integration analysis.",
+                cancellationToken);
+            eventHub.Publish("agent-task-failed", new { agentTaskId = task.AgentTaskId });
+            return Results.Problem(
+                title: "AI service returned an invalid integration analysis.",
+                statusCode: StatusCodes.Status502BadGateway);
+        }
+    }
+
+    await lifecycleService.CompleteAsync(task.AgentTaskId, cancellationToken);
+    eventHub.Publish("agent-task-completed", new { agentTaskId = task.AgentTaskId, integrationName });
+    return Results.Ok(new CopilotIntegrationAnalysisResponse(analysis, task.AgentTaskId));
+})
+    .WithName("AnalyzeIntegration")
+    .WithSummary("Analyze an external API specification and sample payloads.")
+    .WithDescription("Produces read-only mapping, validation, and test-case proposals from JSON OpenAPI 3.x input. No external API is called and no transformations are executed.")
+    .Produces<CopilotIntegrationAnalysisResponse>()
+    .Produces(StatusCodes.Status400BadRequest)
+    .Produces(StatusCodes.Status401Unauthorized)
+    .Produces(StatusCodes.Status403Forbidden)
+    .Produces(StatusCodes.Status413PayloadTooLarge)
+    .Produces(StatusCodes.Status502BadGateway)
+    .Produces(StatusCodes.Status503ServiceUnavailable)
+    .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(160_000))
+    .RequireAuthorization("Manager");
+
 app.MapPost("/api/v1/evaluations", async (
     EvaluationProxyRequest request,
     IHttpClientFactory httpClientFactory,
@@ -836,6 +1001,63 @@ public sealed record AiOrderReviewResponse(
     double EstimatedCost);
 /// <summary>Returns the AI order review together with its tracked agent task.</summary>
 public sealed record CopilotOrderReviewResponse(AiOrderReviewResponse Review, Guid AgentTaskId);
+/// <summary>Requests a manager-only analysis of a JSON OpenAPI document and sample payloads.</summary>
+public sealed record IntegrationAnalysisRequest(
+    string? IntegrationName,
+    string? TargetResource,
+    string? CorrelationId,
+    System.Text.Json.JsonElement ApiSpecification,
+    System.Text.Json.JsonElement[]? SamplePayloads);
+/// <summary>Provides bounded integration inputs and tracking metadata to the AI service.</summary>
+public sealed record AiIntegrationAnalysisRequest(
+    string IntegrationName,
+    string TargetResource,
+    string CorrelationId,
+    Guid AgentTaskId,
+    System.Text.Json.JsonElement ApiSpecification,
+    System.Text.Json.JsonElement[] SamplePayloads);
+/// <summary>Describes a permitted, declarative mapping transformation.</summary>
+public sealed record AiIntegrationTransformationResponse(
+    string Operation,
+    IReadOnlyDictionary<string, string> Arguments);
+/// <summary>Maps a partner field to a PicoChain canonical field.</summary>
+public sealed record AiIntegrationMappingResponse(
+    string SourcePath,
+    string TargetField,
+    IReadOnlyList<AiIntegrationTransformationResponse> Transformations,
+    double Confidence,
+    string Rationale);
+/// <summary>Describes a proposed validation rule for a partner field.</summary>
+public sealed record AiIntegrationValidationRuleResponse(
+    string SourcePath,
+    string RuleType,
+    string Severity,
+    string Description);
+/// <summary>Contains a generated data-only integration test case.</summary>
+public sealed record AiIntegrationTestCaseResponse(
+    string Name,
+    System.Text.Json.JsonElement Payload,
+    bool ExpectedValid,
+    IReadOnlyList<string> ExpectedFindings);
+/// <summary>Represents the Integration Agent analysis result.</summary>
+public sealed record AiIntegrationAnalysisResponse(
+    string IntegrationName,
+    string TargetResource,
+    IReadOnlyList<AiIntegrationMappingResponse> Mappings,
+    IReadOnlyList<AiIntegrationValidationRuleResponse> ValidationRules,
+    IReadOnlyList<AiIntegrationTestCaseResponse> TestCases,
+    IReadOnlyList<string> Findings,
+    int RedactedValueCount,
+    string AgentVersion,
+    string PromptVersion,
+    string ModelIdentifier,
+    int InputTokens,
+    int OutputTokens,
+    double EstimatedCost);
+/// <summary>Returns integration analysis together with its tracked agent task.</summary>
+public sealed record CopilotIntegrationAnalysisResponse(
+    AiIntegrationAnalysisResponse Analysis,
+    Guid AgentTaskId);
 public sealed record EvaluationProxyRequest(
     Guid AgentTaskId,
     string ScenarioId,
