@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Microsoft.EntityFrameworkCore;
 using PicoChain.Application.Agents;
 using PicoChain.Domain.Entities;
@@ -7,6 +9,15 @@ namespace PicoChain.Infrastructure.Agents;
 
 public sealed class AgentTaskLifecycleService(PicoChainDbContext dbContext) : IAgentTaskLifecycleService
 {
+    public const string MeterName = "PicoChain.AgentTasks";
+    private static readonly Meter Meter = new(MeterName);
+    private static readonly Counter<long> Transitions = Meter.CreateCounter<long>(
+        "picochain.agent.task.transitions",
+        unit: "{transition}");
+    private static readonly Histogram<double> TaskDuration = Meter.CreateHistogram<double>(
+        "picochain.agent.task.duration",
+        unit: "s");
+
     public Task<bool> StartAsync(Guid agentTaskId, CancellationToken cancellationToken = default) =>
         TransitionAsync(agentTaskId, AgentTaskStatus.Running, null, cancellationToken);
 
@@ -56,6 +67,17 @@ public sealed class AgentTaskLifecycleService(PicoChainDbContext dbContext) : IA
         });
 
         await dbContext.SaveChangesAsync(cancellationToken);
+        var attributes = new TagList
+        {
+            { "picochain.task.type", task.TaskType },
+            { "picochain.task.status", targetStatus.ToString().ToLowerInvariant() }
+        };
+        Transitions.Add(1, attributes);
+        if (task.CompletedAt is { } completedAt)
+        {
+            TaskDuration.Record((completedAt - task.CreatedAt).TotalSeconds, attributes);
+        }
+
         return true;
     }
 }

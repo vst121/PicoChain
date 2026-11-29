@@ -13,6 +13,7 @@ using PicoChain.Infrastructure.Persistence;
 using PicoChain.Application.Orders;
 using PicoChain.Application.Evaluations;
 using PicoChain.Application.Monitoring;
+using PicoChain.Infrastructure.Agents;
 using PicoChain.Infrastructure.Messaging;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
@@ -99,7 +100,9 @@ builder.Services.AddOpenTelemetry()
             "Microsoft.AspNetCore.Hosting",
             "Microsoft.AspNetCore.Server.Kestrel",
             "System.Net.Http",
-            "System.Runtime");
+            "System.Runtime",
+            AgentTaskLifecycleService.MeterName,
+            RabbitMqPublisher.MeterName);
         foreach (var endpoint in telemetryEndpoints)
         {
             if (endpoint is not null)
