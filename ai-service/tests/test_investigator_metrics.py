@@ -39,7 +39,7 @@ async def test_investigation_records_duration_tokens_and_estimated_cost(monkeypa
     investigator.context_tool.get = _async_context
     monkeypatch.setattr(
         "app.services.investigator.retrieve_relevant_context",
-        lambda *_: "test evidence",
+        lambda *_: {"events": [{}]},
     )
     investigator.agent = _FakeAgent(
         InvestigationResult(
