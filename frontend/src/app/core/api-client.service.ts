@@ -22,6 +22,7 @@ export class ApiClientService {
     if (token) headers.set('Authorization', `Bearer ${token}`);
     const response = await fetch(`${environment.apiBaseUrl}${path}`, { ...init, headers });
     if (!response.ok) throw new Error(`API request failed (${response.status})`);
-    return await response.json() as T;
+    const body = await response.text();
+    return body ? JSON.parse(body) as T : undefined as T;
   }
 }
