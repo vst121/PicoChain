@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     rabbitmq_exchange: str = "picochain.events"
     rabbitmq_queue: str = "picochain.ai.shipment-delays"
     otlp_endpoint: str | None = None
+    signoz_otlp_endpoint: str | None = None
     langfuse_host: str = "http://localhost:3000"
     langfuse_public_key: str | None = None
     langfuse_secret_key: str | None = None

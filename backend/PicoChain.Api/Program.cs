@@ -5,6 +5,7 @@ using PicoChain.Application.Agents;
 using PicoChain.Application.Auditing;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using OpenTelemetry.Metrics;
 using OpenTelemetry.Exporter;
 using OpenTelemetry.Logs;
 using Microsoft.EntityFrameworkCore;
@@ -28,18 +29,31 @@ builder.Logging.ClearProviders();
 builder.Logging.AddJsonConsole();
 var otlpEndpointValue = builder.Configuration["OpenTelemetry:Endpoint"];
 var hasOtlpEndpoint = Uri.TryCreate(otlpEndpointValue, UriKind.Absolute, out var otlpEndpoint);
+var signozEndpointValue = builder.Configuration["OpenTelemetry:SigNozEndpoint"];
+var hasSignozEndpoint = Uri.TryCreate(signozEndpointValue, UriKind.Absolute, out var signozEndpoint);
+var telemetryEndpoints = new[]
+    {
+        hasOtlpEndpoint ? otlpEndpoint : null,
+        hasSignozEndpoint ? signozEndpoint : null
+    }
+    .OfType<Uri>()
+    .Distinct()
+    .ToArray();
 builder.Logging.AddOpenTelemetry(logging =>
 {
     logging.IncludeFormattedMessage = true;
     logging.IncludeScopes = true;
     logging.SetResourceBuilder(ResourceBuilder.CreateDefault().AddService("picochain-api"));
-    if (hasOtlpEndpoint)
+    foreach (var endpoint in telemetryEndpoints)
     {
-        logging.AddOtlpExporter(options =>
+        if (endpoint is not null)
         {
-            options.Endpoint = otlpEndpoint!;
-            options.Protocol = OtlpExportProtocol.Grpc;
-        });
+            logging.AddOtlpExporter(options =>
+            {
+                options.Endpoint = endpoint;
+                options.Protocol = OtlpExportProtocol.Grpc;
+            });
+        }
     }
 });
 var authConfig = builder.Configuration.GetSection("Authentication");
@@ -79,6 +93,25 @@ builder.Services.AddHealthChecks()
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddOpenTelemetry()
     .ConfigureResource(resource => resource.AddService("picochain-api"))
+    .WithMetrics(metrics =>
+    {
+        metrics.AddMeter(
+            "Microsoft.AspNetCore.Hosting",
+            "Microsoft.AspNetCore.Server.Kestrel",
+            "System.Net.Http",
+            "System.Runtime");
+        foreach (var endpoint in telemetryEndpoints)
+        {
+            if (endpoint is not null)
+            {
+                metrics.AddOtlpExporter(options =>
+                {
+                    options.Endpoint = endpoint;
+                    options.Protocol = OtlpExportProtocol.Grpc;
+                });
+            }
+        }
+    })
     .WithTracing(tracing =>
     {
         tracing.AddAspNetCoreInstrumentation(options =>
@@ -92,13 +125,16 @@ builder.Services.AddOpenTelemetry()
             })
             .AddHttpClientInstrumentation()
             .AddSource(RabbitMqPublisher.ActivitySourceName);
-        if (hasOtlpEndpoint)
+        foreach (var endpoint in telemetryEndpoints)
         {
-            tracing.AddOtlpExporter(options =>
+            if (endpoint is not null)
             {
-                options.Endpoint = otlpEndpoint!;
-                options.Protocol = OtlpExportProtocol.Grpc;
-            });
+                tracing.AddOtlpExporter(options =>
+                {
+                    options.Endpoint = endpoint;
+                    options.Protocol = OtlpExportProtocol.Grpc;
+                });
+            }
         }
 
         var langfuse = builder.Configuration.GetSection("Langfuse");

@@ -72,9 +72,11 @@ The initial implementation focuses on the Orchestrator and Shipment Agents.
 
 OpenTelemetry traces cover API requests, RabbitMQ publishing/consumption, AI-service requests, Pydantic AI agent/model work, and backend tool calls. Docker Compose sends traces to the local Aspire Dashboard and, when configured, to Langfuse over OTLP/HTTP. Trace metadata includes correlation IDs, agent-task IDs, shipment IDs, model/prompt versions, and usage/cost data. The System Health page exposes recent task latency/failures, evaluation quality, threshold-based operational alerts, and links to the telemetry UIs.
 
-Open the Aspire Dashboard at http://localhost:18888. It is an unauthenticated, local-development dashboard bound to loopback; do not expose it publicly. Backend logs are emitted as JSON to the console and exported over OTLP to the configured endpoint (Aspire Dashboard in Docker Compose), where they can be viewed alongside traces. They are also available through `docker compose logs`.
+Open the Aspire Dashboard at http://localhost:18888. It is an unauthenticated, local-development dashboard bound to loopback; do not expose it publicly. Backend and AI-service logs, traces, and HTTP/runtime metrics are exported over OTLP to Aspire and optionally SigNoz; console logs remain available through `docker compose logs`. Open SigNoz at http://localhost:8080.
 
-Langfuse is external to the local Compose stack. Configure `PICOCHAIN_LANGFUSE_HOST`, `PICOCHAIN_LANGFUSE_PUBLIC_KEY`, and `PICOCHAIN_LANGFUSE_SECRET_KEY`; without keys, Langfuse export is disabled. Monitoring thresholds are in `backend/PicoChain.Api/appsettings.json`. SigNoz, persistent centralized log storage, and external alert delivery are not currently configured.
+SigNoz runs separately from the application Compose stack. Its Foundry configuration is in `infrastructure/observability/signoz/casting.yaml`; install `foundryctl` using the [SigNoz Docker installation guide](https://signoz.io/docs/install/docker/) and start it from the repository root with `foundryctl cast -f infrastructure/observability/signoz/casting.yaml`. SigNoz needs at least 4 GB of memory and exposes OTLP on ports 4317/4318. On Windows, SigNoz currently recommends Docker Engine inside WSL 2 rather than Docker Desktop; run the application stack from the same WSL Docker Engine.
+
+To send application telemetry to SigNoz, set `PICOCHAIN_SIGNOZ_OTLP_ENDPOINT` to `http://host.docker.internal:4317` before starting `docker compose up --build`. Leave it unset to export only to Aspire. Configure `PICOCHAIN_LANGFUSE_HOST`, `PICOCHAIN_LANGFUSE_PUBLIC_KEY`, and `PICOCHAIN_LANGFUSE_SECRET_KEY` for optional Langfuse traces; without keys, Langfuse export is disabled. Monitoring thresholds are in `backend/PicoChain.Api/appsettings.json`. SigNoz stores incoming telemetry; configure its dashboards and alert rules in the SigNoz UI.
 
 The objective is complete visibility from frontend requests and backend operations to agent execution, tool calls, and final business actions.
 
@@ -135,6 +137,7 @@ Start the complete local environment:
 ```powershell
 $env:PICOCHAIN_LLM_PROVIDER = "openai"
 $env:OPENAI_API_KEY = "your-key"
+$env:PICOCHAIN_SIGNOZ_OTLP_ENDPOINT = "http://host.docker.internal:4317"
 $env:PICOCHAIN_LANGFUSE_PUBLIC_KEY = "your-langfuse-public-key"
 $env:PICOCHAIN_LANGFUSE_SECRET_KEY = "your-langfuse-secret-key"
 docker compose up --build

@@ -13,11 +13,14 @@ services:
       RabbitMq__Password: development-only
       AiService__BaseUrl: http://ai-service:8000
       OpenTelemetry__Endpoint: ${PICOCHAIN_OTLP_ENDPOINT:-http://aspire-dashboard:18889}
+      OpenTelemetry__SigNozEndpoint: ${PICOCHAIN_SIGNOZ_OTLP_ENDPOINT:-}
       Langfuse__Host: ${PICOCHAIN_LANGFUSE_HOST:-http://host.docker.internal:3000}
       Langfuse__PublicKey: ${PICOCHAIN_LANGFUSE_PUBLIC_KEY:-}
       Langfuse__SecretKey: ${PICOCHAIN_LANGFUSE_SECRET_KEY:-}
     ports:
       - "5000:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
       interval: 5s
@@ -44,6 +47,7 @@ services:
       PICOCHAIN_LANGFUSE_PUBLIC_KEY: ${PICOCHAIN_LANGFUSE_PUBLIC_KEY:-}
       PICOCHAIN_LANGFUSE_SECRET_KEY: ${PICOCHAIN_LANGFUSE_SECRET_KEY:-}
       PICOCHAIN_OTLP_ENDPOINT: ${PICOCHAIN_OTLP_ENDPOINT:-http://aspire-dashboard:18889}
+      PICOCHAIN_SIGNOZ_OTLP_ENDPOINT: ${PICOCHAIN_SIGNOZ_OTLP_ENDPOINT:-}
       PICOCHAIN_PROMPT_VERSION: ${PICOCHAIN_PROMPT_VERSION:-shipment-investigation-v1}
       PICOCHAIN_AGENT_VERSION: ${PICOCHAIN_AGENT_VERSION:-shipment-agent-v1}
       PICOCHAIN_MODEL_COST_PER_1K_INPUT_TOKENS: ${PICOCHAIN_MODEL_COST_PER_1K_INPUT_TOKENS:-0}
@@ -51,6 +55,8 @@ services:
       PICOCHAIN_RABBITMQ_URL: amqp://picochain:development-only@rabbitmq:5672/
     ports:
       - "8000:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 5s

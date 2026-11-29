@@ -1,17 +1,25 @@
 import asyncio
+import atexit
 import base64
 import logging
 from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, HTTPException
-from opentelemetry import trace
+from opentelemetry import metrics, trace
+from opentelemetry._logs import set_logger_provider
+from opentelemetry.exporter.otlp.proto.grpc._log_exporter import OTLPLogExporter
+from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
     OTLPSpanExporter as OtlpHttpSpanExporter,
 )
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -49,10 +57,41 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="PicoChain AI Service", version="0.1.0", lifespan=lifespan)
-provider = TracerProvider(resource=Resource.create({"service.name": "picochain-ai-service"}))
-if settings.otlp_endpoint:
-    provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=settings.otlp_endpoint, insecure=True)))
+resource = Resource.create({"service.name": "picochain-ai-service"})
+otlp_endpoints = list(dict.fromkeys(
+    endpoint.strip().rstrip("/")
+    for endpoint in (settings.otlp_endpoint, settings.signoz_otlp_endpoint)
+    if endpoint and endpoint.strip()
+))
+provider = TracerProvider(resource=resource)
+for endpoint in otlp_endpoints:
+    provider.add_span_processor(
+        BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint, insecure=True))
+    )
 trace.set_tracer_provider(provider)
+meter_provider = MeterProvider(
+    resource=resource,
+    metric_readers=[
+        PeriodicExportingMetricReader(
+            OTLPMetricExporter(endpoint=endpoint, insecure=True)
+        )
+        for endpoint in otlp_endpoints
+    ],
+)
+metrics.set_meter_provider(meter_provider)
+atexit.register(meter_provider.shutdown)
+if otlp_endpoints:
+    logger_provider = LoggerProvider(resource=resource)
+    for endpoint in otlp_endpoints:
+        logger_provider.add_log_record_processor(
+            BatchLogRecordProcessor(OTLPLogExporter(endpoint=endpoint, insecure=True))
+        )
+    set_logger_provider(logger_provider)
+    root_logger = logging.getLogger()
+    root_logger.setLevel(logging.INFO)
+    root_logger.addHandler(LoggingHandler(level=logging.INFO, logger_provider=logger_provider))
+    atexit.register(logger_provider.shutdown)
+atexit.register(provider.shutdown)
 if settings.langfuse_public_key and settings.langfuse_secret_key:
     auth = base64.b64encode(
         f"{settings.langfuse_public_key}:{settings.langfuse_secret_key}".encode()
@@ -66,8 +105,8 @@ if settings.langfuse_public_key and settings.langfuse_secret_key:
     )))
 if settings.llm_provider != "none":
     Agent.instrument_all()
-FastAPIInstrumentor.instrument_app(app)
-HTTPXClientInstrumentor().instrument()
+FastAPIInstrumentor.instrument_app(app, meter_provider=meter_provider)
+HTTPXClientInstrumentor().instrument(meter_provider=meter_provider)
 investigator = ShipmentInvestigator(settings)
 orchestrator = Orchestrator(investigator)
 action_tool = ActionProposalTool(settings.backend_url)
