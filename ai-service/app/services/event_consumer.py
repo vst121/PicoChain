@@ -10,11 +10,31 @@ from opentelemetry import propagate, trace
 from app.services.settings import Settings
 
 logger = logging.getLogger(__name__)
+INITIAL_RETRY_DELAY_SECONDS = 1.0
+MAX_RETRY_DELAY_SECONDS = 30.0
 
 
-async def consume_shipment_delays(settings: Settings, stop_event) -> None:
+async def _wait_for_retry(stop_event: asyncio.Event, delay_seconds: float) -> bool:
+    if delay_seconds <= 0:
+        raise ValueError("retry delay must be positive.")
+    try:
+        await asyncio.wait_for(stop_event.wait(), timeout=delay_seconds)
+    except TimeoutError:
+        return False
+    return True
+
+
+def _next_retry_delay(current_delay: float) -> float:
+    if current_delay <= 0:
+        raise ValueError("retry delay must be positive.")
+    return min(current_delay * 2, MAX_RETRY_DELAY_SECONDS)
+
+
+async def consume_shipment_delays(settings: Settings, stop_event: asyncio.Event) -> None:
+    retry_delay = INITIAL_RETRY_DELAY_SECONDS
     while not stop_event.is_set():
         connection = None
+        failed = False
         try:
             connection = await aio_pika.connect_robust(settings.rabbitmq_url)
             channel = await connection.channel()
@@ -60,11 +80,20 @@ async def consume_shipment_delays(settings: Settings, stop_event) -> None:
                         finally:
                             otel_context.detach(token)
                         logger.info("Processed ShipmentDelayed.v1 for shipment %s", shipment_id)
+                        retry_delay = INITIAL_RETRY_DELAY_SECONDS
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("RabbitMQ consumer disconnected; retrying in 5 seconds")
-            await asyncio.sleep(5)
+            failed = True
+            logger.exception("RabbitMQ consumer disconnected")
         finally:
             if connection:
                 await connection.close()
+        if stop_event.is_set():
+            break
+        if not failed:
+            logger.warning("RabbitMQ message consumer stopped unexpectedly")
+        logger.info("Retrying RabbitMQ connection in %.1f seconds", retry_delay)
+        if await _wait_for_retry(stop_event, retry_delay):
+            break
+        retry_delay = _next_retry_delay(retry_delay)
