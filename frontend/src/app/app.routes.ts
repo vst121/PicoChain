@@ -8,6 +8,7 @@ import { ObservabilityComponent } from './features/observability/observability.c
 import { AuditComponent } from './features/audit/audit.component';
 import { OrdersComponent } from './features/orders/orders.component';
 import { EvaluationsComponent } from './features/evaluations/evaluations.component';
+import { IntegrationStudioComponent } from './features/integrations/integration-studio.component';
 import { LoginComponent } from './features/auth/login.component';
 import { authGuard } from './core/auth.guard';
 import { managerGuard } from './core/manager.guard';
@@ -23,5 +24,6 @@ export const routes: Routes = [
   { path: 'observability', component: ObservabilityComponent, canActivate: [authGuard] },
   { path: 'audit', component: AuditComponent, canActivate: [authGuard] },
   { path: 'evaluations', component: EvaluationsComponent, canActivate: [authGuard] },
+  { path: 'integration-studio', component: IntegrationStudioComponent, canActivate: [authGuard, managerGuard] },
   { path: '**', redirectTo: '' },
 ];

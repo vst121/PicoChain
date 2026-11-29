@@ -21,6 +21,9 @@ import { AuthService } from './core/auth.service';
             <a routerLink="/orders" routerLinkActive="active">Orders</a>
             <a routerLink="/approvals" routerLinkActive="active">Approval Center</a>
             <a routerLink="/ai-copilot" routerLinkActive="active">AI Copilot</a>
+            @if (auth.user()?.role === 'Manager') {
+              <a routerLink="/integration-studio" routerLinkActive="active">Integration Studio</a>
+            }
             <p class="nav-label">Intelligence</p>
             <a routerLink="/agent-control" routerLinkActive="active">Agent Control</a>
             <a routerLink="/evaluations" routerLinkActive="active">Evaluations</a>

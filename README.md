@@ -43,9 +43,11 @@ PicoChain is designed around four specialized agents:
 - **Order Agent:** Reviews backend-authoritative order context, identifies inconsistencies, and recommends next steps without mutating business data.
 - **Integration Agent:** Analyzes external integrations and generates mapping and validation definitions.
 
-The shipment workflow uses the Orchestrator and Shipment Agents. Phase 7 adds the read-only Order Agent review.
+The shipment workflow uses the Orchestrator and Shipment Agents. Phase 7 adds the read-only Order Agent review and a manager-only Integration Studio.
 
 On the Orders page, an Operator or Manager can request an AI review for an existing order. The backend supplies canonical order facts and validation findings; the Order Agent returns evidence and a recommended next step, but cannot create, validate, approve, or change orders. Inventory is not included in the review, so operators must use the backend validation workflow and confirm stock separately before fulfillment.
+
+Managers can use Integration Studio to submit a JSON OpenAPI 3.x document and 1–5 partner sample payloads for analysis against the Order or Shipment canonical model. The API limits the specification to 100 KB and the samples to 50 KB total. Common personal and credential fields are redacted before model submission; OpenAPI servers, examples, defaults, and security definitions are omitted. The agent proposes field mappings, declarative transformations, validation rules, and data-only test cases. It does not fetch partner URLs, execute transformations, or change business data. A configured LLM provider is required; otherwise the analysis returns an explicit unavailable-provider response.
 
 ## Primary Workflow
 
