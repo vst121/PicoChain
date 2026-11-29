@@ -646,55 +646,162 @@ td button {
   display: grid;
   min-height: 100vh;
   place-items: center;
-  padding: 1.5rem;
+  padding: clamp(1rem, 4vw, 2.5rem);
   background:
     radial-gradient(ellipse at 15% 15%, rgb(40 145 121 / 12%), transparent 35%),
     radial-gradient(ellipse at 90% 85%, rgb(43 85 105 / 9%), transparent 35%),
     #f3f6f8;
 }
 
-.login-card {
-  width: min(100%, 440px);
-  padding: clamp(1.75rem, 5vw, 2.6rem);
-  border: 1px solid #e5edef;
-  border-radius: 1.1rem;
+.login-layout {
+  display: grid;
+  width: min(100%, 1040px);
+  min-height: 590px;
+  grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
+  overflow: hidden;
+  border: 1px solid #e2e9eb;
+  border-radius: 1.2rem;
   background: #fff;
   box-shadow: 0 24px 70px rgb(22 50 61 / 12%);
 }
 
+.login-intro {
+  display: flex;
+  flex-direction: column;
+  padding: clamp(2rem, 5vw, 3.5rem);
+  color: #e8f2f0;
+  background:
+    radial-gradient(ellipse at 8% 0%, rgb(45 154 131 / 34%), transparent 42%),
+    linear-gradient(145deg, #173943, #102b35 72%);
+}
+
+.login-intro-brand {
+  display: flex;
+  align-items: center;
+  gap: .8rem;
+}
+
+.login-intro-brand strong,
+.login-intro-brand small {
+  display: block;
+}
+
+.login-intro-brand strong {
+  color: #fff;
+  font-size: 1rem;
+}
+
+.login-intro-brand small {
+  margin-top: .2rem;
+  color: #a7c0c1;
+  font-size: .73rem;
+}
+
+.login-intro-copy {
+  max-width: 24rem;
+  margin: auto 0;
+  padding: 3rem 0;
+}
+
+.login-intro-kicker {
+  color: #83d2b5;
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+
+.login-intro h2 {
+  margin: .9rem 0 .8rem;
+  color: #fff;
+  font-size: clamp(2rem, 4vw, 2.8rem);
+  font-weight: 720;
+  letter-spacing: -.055em;
+  line-height: 1.08;
+}
+
+.login-intro-copy p {
+  max-width: 22rem;
+  margin: 0;
+  color: #b7cacc;
+  font-size: .92rem;
+  line-height: 1.7;
+}
+
+.login-status {
+  display: flex;
+  align-items: center;
+  gap: .1rem;
+  color: #b7cacc;
+  font-size: .77rem;
+}
+
+.login-status .status-dot {
+  margin-right: .55rem;
+}
+
+.login-card {
+  display: flex;
+  width: auto;
+  flex-direction: column;
+  justify-content: center;
+  padding: clamp(2rem, 5vw, 4rem);
+  background: #fff;
+}
+
+.login-card-eyebrow {
+  color: var(--brand);
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
+
 .login-card h1 {
-  margin: 1.2rem 0 .45rem;
+  margin: .7rem 0 .45rem;
   color: #172f3a;
-  font-size: 1.7rem;
+  font-size: clamp(1.6rem, 3vw, 1.9rem);
   letter-spacing: -.045em;
 }
 
 .login-card > p {
+  margin: 0;
   color: var(--muted);
   font-size: .9rem;
   line-height: 1.55;
 }
 
+.login-card .error {
+  margin-top: .8rem;
+  color: #983b37;
+}
+
+.login-card form {
+  display: grid;
+  gap: .65rem;
+  margin-top: 1.7rem;
+}
+
 .login-card label {
   display: block;
-  margin: 1rem 0;
+  margin: .15rem 0 -.35rem;
 }
 
 .login-card input,
 .login-card select {
   display: block;
   width: 100%;
-  margin-top: .4rem;
 }
 
 .login-card button {
   width: 100%;
-  margin-top: .4rem;
+  min-height: 2.8rem;
+  margin-top: .5rem;
 }
 
 .login-card small {
   display: block;
-  margin-top: 1rem;
+  margin-top: 1.2rem;
   color: #7a8a92;
   font-size: .72rem;
   line-height: 1.5;
@@ -794,6 +901,30 @@ pre {
     flex-direction: column;
     gap: 1rem;
   }
+
+  .login-layout {
+    width: min(100%, 560px);
+    min-height: 0;
+    grid-template-columns: 1fr;
+  }
+
+  .login-intro {
+    padding: 1.6rem 1.8rem;
+  }
+
+  .login-intro-copy {
+    margin: 2.2rem 0 1.5rem;
+    padding: 0;
+  }
+
+  .login-intro h2 {
+    max-width: 24rem;
+    font-size: 2rem;
+  }
+
+  .login-card {
+    padding: 2rem 1.8rem;
+  }
 }
 
 @media (max-width: 560px) {
@@ -855,6 +986,26 @@ pre {
 
   .empty-state .button-link {
     margin-left: 3.5rem;
+  }
+
+  .login-page {
+    padding: .65rem;
+  }
+
+  .login-intro {
+    padding: 1.3rem 1.25rem;
+  }
+
+  .login-intro-copy {
+    margin: 1.6rem 0 1.2rem;
+  }
+
+  .login-intro h2 {
+    font-size: 1.8rem;
+  }
+
+  .login-card {
+    padding: 1.6rem 1.25rem;
   }
 }
 
