@@ -1,4 +1,5 @@
 import json
+from functools import lru_cache
 from pathlib import Path
 from uuid import uuid4
 
@@ -6,9 +7,14 @@ from app.models.evaluation import EvaluationRequest, EvaluationResult
 
 
 def _scenario_ground_truth(scenario_id: str) -> dict[str, object] | None:
+    return _scenario_ground_truth_index().get(scenario_id)
+
+
+@lru_cache(maxsize=1)
+def _scenario_ground_truth_index() -> dict[str, dict[str, object]]:
     path = Path(__file__).parents[2] / "datasets" / "shipment_scenarios.json"
     scenarios = json.loads(path.read_text(encoding="utf-8"))
-    return next((item for item in scenarios if item["scenario_id"] == scenario_id), None)
+    return {str(item["scenario_id"]): item for item in scenarios}
 
 
 def compare_evaluations(results: list[EvaluationResult]) -> dict[str, object]:

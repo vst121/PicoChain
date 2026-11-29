@@ -3,5 +3,10 @@
   {"scenario_id":"carrier-not-collected","expected_cause":"not collected","requires_approval":true},
   {"scenario_id":"missing-proof-of-delivery","expected_cause":"missing delivery confirmation","requires_approval":true},
   {"scenario_id":"conflicting-status","expected_cause":"conflicting shipment status","requires_approval":true},
-  {"scenario_id":"insufficient-evidence","expected_cause":"insufficient evidence","requires_approval":true}
+  {"scenario_id":"insufficient-evidence","expected_cause":"insufficient evidence","requires_approval":true},
+  {"scenario_id":"severe-weather","expected_cause":"severe weather","requires_approval":true},
+  {"scenario_id":"customs-clearance-hold","expected_cause":"customs clearance","requires_approval":true},
+  {"scenario_id":"carrier-capacity-shortage","expected_cause":"carrier capacity","requires_approval":true},
+  {"scenario_id":"package-damage","expected_cause":"package damage","requires_approval":true},
+  {"scenario_id":"invalid-delivery-address","expected_cause":"invalid delivery address","requires_approval":true}
 ]

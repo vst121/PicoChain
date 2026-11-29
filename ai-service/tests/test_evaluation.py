@@ -1,5 +1,7 @@
 from uuid import uuid4
 
+import pytest
+
 from app.models.evaluation import EvaluationRequest
 from app.models.investigation import InvestigationResult
 from app.services.evaluator import evaluate_investigation
@@ -94,3 +96,32 @@ def test_carrier_collection_evidence_matches_scenario_ground_truth() -> None:
     )
 
     assert evaluation.passed is True
+
+
+@pytest.mark.parametrize(
+    ("scenario_id", "cause"),
+    [
+        ("severe-weather", "severe weather"),
+        ("customs-clearance-hold", "customs clearance"),
+        ("carrier-capacity-shortage", "carrier capacity"),
+        ("package-damage", "package damage"),
+        ("invalid-delivery-address", "invalid delivery address"),
+    ],
+)
+def test_expanded_scenarios_accept_matching_grounded_causes(scenario_id: str, cause: str) -> None:
+    result = InvestigationResult(
+        shipment_id=uuid4(),
+        probable_cause=cause,
+        evidence=[f"carrier_event={cause}"],
+        recommended_action="Contact the carrier and request the next handling step.",
+        requires_approval=True,
+        confidence=0.85,
+        decision_summary=f"Backend evidence supports {cause}.",
+    )
+
+    evaluation = evaluate_investigation(
+        EvaluationRequest(agent_task_id=uuid4(), scenario_id=scenario_id, result=result)
+    )
+
+    assert evaluation.passed is True
+    assert evaluation.overall_score == 1.0
