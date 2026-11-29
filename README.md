@@ -84,7 +84,7 @@ To send application telemetry to SigNoz, set `PICOCHAIN_SIGNOZ_OTLP_ENDPOINT` to
 
 The Agent Control page doubles as the business Trace Explorer: search by task, trace, or correlation ID, then inspect the correlated audit activity. Aspire and SigNoz provide span-level views across services.
 
-Evaluation batches can be sent through `POST /api/v1/evaluations/dataset` on the C# API. Supply a JSON array of task/scenario IDs and already-produced investigation results; the API proxies the batch to the AI evaluator, persists each returned evaluation, and returns a model/version comparison. The Evaluation page then includes these records in its history and comparisons. This deterministic evaluator scores captured results; it does not start new AI investigations or fabricate model outputs.
+Evaluation batches can be sent through `POST /api/v1/evaluations/dataset` on the C# API. Supply a JSON array of task/scenario IDs and already-produced investigation results; the API proxies the batch to the AI evaluator and persists each returned evaluation. The Evaluation page reports agent-version and prompt-version comparisons separately, grouped by model. This deterministic evaluator scores captured results; it does not start new AI investigations or fabricate model outputs.
 
 The objective is complete visibility from frontend requests and backend operations to agent execution, tool calls, and final business actions.
 
