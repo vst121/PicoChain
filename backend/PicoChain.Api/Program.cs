@@ -300,9 +300,46 @@ app.MapPost("/api/v1/evaluations", async (
     {
         var evaluation = System.Text.Json.JsonSerializer.Deserialize<AiEvaluationResponse>(
             body,
-            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
-        await evaluationRecordService.RecordAsync(new EvaluationRecordInput(request.AgentTaskId, request.ScenarioId, evaluation.EvaluatorType, evaluation.Scores.GetRawText(), evaluation.OverallScore, evaluation.Passed, evaluation.FailureReasons.GetRawText(), evaluation.AgentVersion, evaluation.PromptVersion, evaluation.ModelIdentifier, evaluation.InputTokens, evaluation.OutputTokens, evaluation.EstimatedCost), cancellationToken);
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))
+            ?? throw new System.Text.Json.JsonException("The AI evaluation response was empty.");
+        await evaluationRecordService.RecordAsync(ToEvaluationRecord(request, evaluation), cancellationToken);
     }
+    return Results.Content(body, "application/json", statusCode: (int)response.StatusCode);
+});
+
+app.MapPost("/api/v1/evaluations/dataset", async (
+    EvaluationProxyRequest[] requests,
+    IHttpClientFactory httpClientFactory,
+    IEvaluationRecordService evaluationRecordService,
+    CancellationToken cancellationToken) =>
+{
+    if (requests.Length is 0 or > 100)
+        return Results.BadRequest(new { error = "An evaluation batch must contain between 1 and 100 requests." });
+
+    using var client = httpClientFactory.CreateClient("ai-service");
+    using var response = await client.PostAsJsonAsync("/api/v1/evaluations/dataset", requests, cancellationToken);
+    var body = await response.Content.ReadAsStringAsync(cancellationToken);
+    if (!response.IsSuccessStatusCode)
+        return Results.Content(body, "application/json", statusCode: (int)response.StatusCode);
+
+    var dataset = System.Text.Json.JsonSerializer.Deserialize<AiEvaluationDatasetResponse>(
+        body,
+        new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))
+        ?? throw new System.Text.Json.JsonException("The AI evaluation dataset response was empty.");
+    if (dataset.Results.Length != requests.Length ||
+        dataset.Results.Where((result, index) =>
+            result.AgentTaskId != requests[index].AgentTaskId ||
+            result.ScenarioId != requests[index].ScenarioId).Any())
+    {
+        return Results.Problem(
+            title: "The AI evaluation service returned results that do not match the submitted batch.",
+            statusCode: StatusCodes.Status502BadGateway);
+    }
+
+    var records = dataset.Results
+        .Select((result, index) => ToEvaluationRecord(requests[index], result))
+        .ToArray();
+    await evaluationRecordService.RecordManyAsync(records, cancellationToken);
     return Results.Content(body, "application/json", statusCode: (int)response.StatusCode);
 });
 
@@ -607,6 +644,24 @@ app.Run();
 static async Task<IResult> TransitionAgentTaskAsync(Func<Task<bool>> transition)
     => await transition() ? Results.Ok() : Results.NotFound();
 
+static EvaluationRecordInput ToEvaluationRecord(
+    EvaluationProxyRequest request,
+    AiEvaluationResponse evaluation) =>
+    new(
+        request.AgentTaskId,
+        request.ScenarioId,
+        evaluation.EvaluatorType,
+        evaluation.Scores.GetRawText(),
+        evaluation.OverallScore,
+        evaluation.Passed,
+        evaluation.FailureReasons.GetRawText(),
+        evaluation.AgentVersion,
+        evaluation.PromptVersion,
+        evaluation.ModelIdentifier,
+        evaluation.InputTokens,
+        evaluation.OutputTokens,
+        evaluation.EstimatedCost);
+
 public sealed record DelayShipmentRequest(string Reason);
 public sealed record ShipmentInvestigationRequest(Guid ShipmentId);
 public sealed record AgentTaskFailureRequest(string Reason);
@@ -623,7 +678,24 @@ public sealed record EvaluationProxyRequest(
     int InputTokens = 0,
     int OutputTokens = 0,
     double EstimatedCost = 0);
-public sealed record AiEvaluationResponse(Guid EvaluationId, Guid AgentTaskId, string ScenarioId, string EvaluatorType, System.Text.Json.JsonElement Scores, double OverallScore, bool Passed, System.Text.Json.JsonElement FailureReasons, string AgentVersion = "unknown", string PromptVersion = "unknown", string ModelIdentifier = "unknown", int InputTokens = 0, int OutputTokens = 0, double EstimatedCost = 0);
+public sealed record AiEvaluationResponse(
+    Guid EvaluationId,
+    Guid AgentTaskId,
+    string ScenarioId,
+    string EvaluatorType,
+    System.Text.Json.JsonElement Scores,
+    double OverallScore,
+    bool Passed,
+    System.Text.Json.JsonElement FailureReasons,
+    string AgentVersion = "unknown",
+    string PromptVersion = "unknown",
+    string ModelIdentifier = "unknown",
+    int InputTokens = 0,
+    int OutputTokens = 0,
+    double EstimatedCost = 0);
+public sealed record AiEvaluationDatasetResponse(
+    AiEvaluationResponse[] Results,
+    System.Text.Json.JsonElement Comparison);
 public sealed record AiInvestigationResponse(
     [property: System.Text.Json.Serialization.JsonPropertyName("shipment_id")] Guid ShipmentId,
     [property: System.Text.Json.Serialization.JsonPropertyName("probable_cause")] string ProbableCause,

@@ -14,6 +14,7 @@ services:
       AiService__BaseUrl: http://ai-service:8000
       OpenTelemetry__Endpoint: ${PICOCHAIN_OTLP_ENDPOINT:-http://aspire-dashboard:18889}
       OpenTelemetry__SigNozEndpoint: ${PICOCHAIN_SIGNOZ_OTLP_ENDPOINT:-}
+      OpenTelemetry__SigNozDashboardUrl: ${PICOCHAIN_SIGNOZ_DASHBOARD_URL:-}
       Langfuse__Host: ${PICOCHAIN_LANGFUSE_HOST:-http://host.docker.internal:3000}
       Langfuse__PublicKey: ${PICOCHAIN_LANGFUSE_PUBLIC_KEY:-}
       Langfuse__SecretKey: ${PICOCHAIN_LANGFUSE_SECRET_KEY:-}

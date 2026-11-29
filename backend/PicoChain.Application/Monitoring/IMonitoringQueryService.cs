@@ -17,6 +17,7 @@ public sealed record MonitoringSummary(
     double AverageAgentTaskDurationMsLast24Hours,
     IReadOnlyList<MonitoringAlert> Alerts,
     string? LangfuseUrl,
+    string? SigNozDashboardUrl,
     DateTimeOffset GeneratedAt);
 
 public sealed record MonitoringAlert(string Code, string Severity, string Title, string Message);

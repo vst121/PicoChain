@@ -69,3 +69,34 @@ def test_evaluation_accepts_camel_case_api_payload_and_returns_camel_case_result
     assert result["inputTokens"] == 120
     assert result["outputTokens"] == 30
     assert result["estimatedCost"] == 0.004
+
+
+def test_evaluation_dataset_returns_repeatable_results_and_comparison() -> None:
+    agent_task_id = str(uuid4())
+    response = client.post(
+        "/api/v1/evaluations/dataset",
+        json=[
+            {
+                "agentTaskId": agent_task_id,
+                "scenarioId": "traffic-delay",
+                "agentVersion": "shipment-agent-v2",
+                "promptVersion": "shipment-investigation-v2",
+                "modelIdentifier": "openai:gpt-test",
+                "result": {
+                    "shipment_id": str(uuid4()),
+                    "probable_cause": "Regional traffic disruption",
+                    "evidence": ["Traffic disruption was reported by the carrier."],
+                    "recommended_action": "Contact the carrier for a revised ETA.",
+                    "requires_approval": True,
+                    "confidence": 0.9,
+                    "decision_summary": "Carrier evidence supports a traffic delay.",
+                },
+            }
+        ],
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert len(result["results"]) == 1
+    assert result["results"][0]["agentTaskId"] == agent_task_id
+    assert result["comparison"]["count"] == 1

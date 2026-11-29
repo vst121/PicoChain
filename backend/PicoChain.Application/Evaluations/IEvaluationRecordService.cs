@@ -5,4 +5,5 @@ public sealed record EvaluationRecordInput(Guid AgentTaskId, string ScenarioId, 
 public interface IEvaluationRecordService
 {
     Task RecordAsync(EvaluationRecordInput input, CancellationToken cancellationToken = default);
+    Task RecordManyAsync(IReadOnlyCollection<EvaluationRecordInput> inputs, CancellationToken cancellationToken = default);
 }

@@ -10,6 +10,8 @@ namespace PicoChain.Tests;
 
 public sealed class PicoChainApiFactory : WebApplicationFactory<Program>
 {
+    private readonly string databaseName = $"PicoChainApiTests-{Guid.NewGuid():N}";
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -18,7 +20,7 @@ public sealed class PicoChainApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<IDbContextOptionsConfiguration<PicoChainDbContext>>();
             services.RemoveAll<DbContextOptions<PicoChainDbContext>>();
             services.AddDbContext<PicoChainDbContext>(options =>
-                options.UseInMemoryDatabase("PicoChainApiTests"));
+                options.UseInMemoryDatabase(databaseName));
         });
     }
 }

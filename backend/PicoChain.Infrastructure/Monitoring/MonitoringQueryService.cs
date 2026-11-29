@@ -79,6 +79,13 @@ public sealed class MonitoringQueryService(
             Uri.TryCreate(langfuse["Host"], UriKind.Absolute, out var host)
                 ? host.ToString().TrimEnd('/')
                 : null;
+        var signozDashboardUrl = Uri.TryCreate(
+            configuration["OpenTelemetry:SigNozDashboardUrl"],
+            UriKind.Absolute,
+            out var signozUri) &&
+            signozUri.Scheme is "http" or "https"
+                ? signozUri.ToString().TrimEnd('/')
+                : null;
 
         return new(
             await dbContext.Shipments.CountAsync(cancellationToken),
@@ -97,6 +104,7 @@ public sealed class MonitoringQueryService(
             averageDurationMs,
             alerts,
             langfuseUrl,
+            signozDashboardUrl,
             DateTimeOffset.UtcNow);
     }
 }

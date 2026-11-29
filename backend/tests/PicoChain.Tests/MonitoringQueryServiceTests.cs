@@ -10,6 +10,26 @@ namespace PicoChain.Tests;
 public sealed class MonitoringQueryServiceTests
 {
     [Fact]
+    public async Task Summary_exposes_a_valid_configured_signoz_dashboard()
+    {
+        var options = new DbContextOptionsBuilder<PicoChainDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var dbContext = new PicoChainDbContext(options);
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["OpenTelemetry:SigNozDashboardUrl"] = "https://signoz.example.com"
+            })
+            .Build();
+        var service = new MonitoringQueryService(dbContext, configuration);
+
+        var summary = await service.GetSummaryAsync();
+
+        Assert.Equal("https://signoz.example.com", summary.SigNozDashboardUrl);
+    }
+
+    [Fact]
     public async Task Summary_reports_recent_failures_latency_and_quality_alerts()
     {
         var options = new DbContextOptionsBuilder<PicoChainDbContext>()

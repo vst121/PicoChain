@@ -31,7 +31,7 @@ The project demonstrates production-oriented Agentic AI engineering combined wit
 | Development Diagnostics       | .NET Aspire Dashboard                             |
 | Application Monitoring        | SigNoz                                            |
 | AI Observability & Evaluation | Langfuse                                          |
-| Logging                       | Serilog, Microsoft.Extensions.Logging             |
+| Logging                       | OpenTelemetry Logs, JSON console                  |
 | Infrastructure                | Docker Compose                                    |
 
 ## AI Agents
@@ -76,7 +76,11 @@ Open the Aspire Dashboard at http://localhost:18888. It is an unauthenticated, l
 
 SigNoz runs separately from the application Compose stack. Its Foundry configuration is in `infrastructure/observability/signoz/casting.yaml`; install `foundryctl` using the [SigNoz Docker installation guide](https://signoz.io/docs/install/docker/) and start it from the repository root with `foundryctl cast -f infrastructure/observability/signoz/casting.yaml`. SigNoz needs at least 4 GB of memory and exposes OTLP on ports 4317/4318. On Windows, SigNoz currently recommends Docker Engine inside WSL 2 rather than Docker Desktop; run the application stack from the same WSL Docker Engine.
 
-To send application telemetry to SigNoz, set `PICOCHAIN_SIGNOZ_OTLP_ENDPOINT` to `http://host.docker.internal:4317` before starting `docker compose up --build`. Leave it unset to export only to Aspire. Configure `PICOCHAIN_LANGFUSE_HOST`, `PICOCHAIN_LANGFUSE_PUBLIC_KEY`, and `PICOCHAIN_LANGFUSE_SECRET_KEY` for optional Langfuse traces; without keys, Langfuse export is disabled. Monitoring thresholds are in `backend/PicoChain.Api/appsettings.json`. SigNoz stores incoming telemetry; configure its dashboards and alert rules in the SigNoz UI.
+To send application telemetry to SigNoz, set `PICOCHAIN_SIGNOZ_OTLP_ENDPOINT` to `http://host.docker.internal:4317` before starting `docker compose up --build`. Set `PICOCHAIN_SIGNOZ_DASHBOARD_URL` to `http://localhost:8080` to show a SigNoz link in System Health. Leave the OTLP endpoint unset to export only to Aspire. Configure `PICOCHAIN_LANGFUSE_HOST`, `PICOCHAIN_LANGFUSE_PUBLIC_KEY`, and `PICOCHAIN_LANGFUSE_SECRET_KEY` for optional Langfuse traces; without keys, Langfuse export is disabled. Monitoring thresholds are in `backend/PicoChain.Api/appsettings.json`; the backend monitoring summary evaluates outbox backlog, task failure/latency, and evaluation quality thresholds for the System Health alert panel. SigNoz stores incoming telemetry; configure its dashboards and notification-backed alert rules in the SigNoz UI.
+
+The Agent Control page doubles as the business Trace Explorer: search by task, trace, or correlation ID, then inspect the correlated audit activity. Aspire and SigNoz provide span-level views across services.
+
+Evaluation batches can be sent through `POST /api/v1/evaluations/dataset` on the C# API. Supply a JSON array of task/scenario IDs and already-produced investigation results; the API proxies the batch to the AI evaluator, persists each returned evaluation, and returns a model/version comparison. The Evaluation page then includes these records in its history and comparisons. This deterministic evaluator scores captured results; it does not start new AI investigations or fabricate model outputs.
 
 The objective is complete visibility from frontend requests and backend operations to agent execution, tool calls, and final business actions.
 
