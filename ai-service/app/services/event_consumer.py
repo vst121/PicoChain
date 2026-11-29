@@ -5,7 +5,7 @@ import logging
 import aio_pika
 import httpx
 from opentelemetry import context as otel_context
-from opentelemetry import propagate
+from opentelemetry import propagate, trace
 
 from app.services.settings import Settings
 
@@ -43,12 +43,20 @@ async def consume_shipment_delays(settings: Settings, stop_event) -> None:
                         parent_context = propagate.extract(carrier)
                         token = otel_context.attach(parent_context)
                         try:
-                            async with httpx.AsyncClient(base_url=settings.backend_url, timeout=30) as client:
-                                response = await client.post(
-                                    "/api/v1/copilot/investigate",
-                                    json={"shipmentId": shipment_id, "correlationId": correlation_id},
-                                )
-                                response.raise_for_status()
+                            with trace.get_tracer(__name__).start_as_current_span("process shipment delay") as span:
+                                span.set_attribute("messaging.system", "rabbitmq")
+                                span.set_attribute("messaging.destination.name", settings.rabbitmq_queue)
+                                span.set_attribute("messaging.operation.name", "process")
+                                span.set_attribute("messaging.message.type", "ShipmentDelayed.v1")
+                                span.set_attribute("picochain.correlation_id", str(correlation_id))
+                                span.set_attribute("picochain.shipment_id", str(shipment_id))
+                                async with httpx.AsyncClient(base_url=settings.backend_url, timeout=30) as client:
+                                    response = await client.post(
+                                        "/api/v1/copilot/investigate",
+                                        json={"shipmentId": shipment_id, "correlationId": correlation_id},
+                                        headers={"X-Correlation-ID": str(correlation_id)},
+                                    )
+                                    response.raise_for_status()
                         finally:
                             otel_context.detach(token)
                         logger.info("Processed ShipmentDelayed.v1 for shipment %s", shipment_id)

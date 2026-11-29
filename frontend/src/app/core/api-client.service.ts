@@ -7,11 +7,13 @@ export class ApiClientService {
     return this.request<T>(path, { method: 'GET', signal });
   }
 
-  async post<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  async post<T>(path: string, body?: unknown, signal?: AbortSignal, headers?: HeadersInit): Promise<T> {
+    const requestHeaders = new Headers(headers);
+    requestHeaders.set('Content-Type', 'application/json');
     return this.request<T>(path, {
       method: 'POST',
       signal,
-      headers: { 'Content-Type': 'application/json' },
+      headers: requestHeaders,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   }

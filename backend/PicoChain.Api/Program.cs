@@ -5,6 +5,8 @@ using PicoChain.Application.Agents;
 using PicoChain.Application.Auditing;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using OpenTelemetry.Exporter;
+using OpenTelemetry.Logs;
 using Microsoft.EntityFrameworkCore;
 using PicoChain.Infrastructure.Persistence;
 using PicoChain.Application.Orders;
@@ -22,6 +24,24 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
+builder.Logging.ClearProviders();
+builder.Logging.AddJsonConsole();
+var otlpEndpointValue = builder.Configuration["OpenTelemetry:Endpoint"];
+var hasOtlpEndpoint = Uri.TryCreate(otlpEndpointValue, UriKind.Absolute, out var otlpEndpoint);
+builder.Logging.AddOpenTelemetry(logging =>
+{
+    logging.IncludeFormattedMessage = true;
+    logging.IncludeScopes = true;
+    logging.SetResourceBuilder(ResourceBuilder.CreateDefault().AddService("picochain-api"));
+    if (hasOtlpEndpoint)
+    {
+        logging.AddOtlpExporter(options =>
+        {
+            options.Endpoint = otlpEndpoint!;
+            options.Protocol = OtlpExportProtocol.Grpc;
+        });
+    }
+});
 var authConfig = builder.Configuration.GetSection("Authentication");
 var authSigningKey = authConfig["SigningKey"] ?? "picochain-development-signing-key-change-me-please-32chars";
 var authIssuer = authConfig["Issuer"] ?? "picochain-local";
@@ -61,11 +81,41 @@ builder.Services.AddOpenTelemetry()
     .ConfigureResource(resource => resource.AddService("picochain-api"))
     .WithTracing(tracing =>
     {
-        tracing.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation();
-        var endpoint = builder.Configuration["OpenTelemetry:Endpoint"];
-        if (Uri.TryCreate(endpoint, UriKind.Absolute, out var telemetryEndpoint))
+        tracing.AddAspNetCoreInstrumentation(options =>
+            options.EnrichWithHttpRequest = (activity, request) =>
+            {
+                if (request.Headers.TryGetValue("X-Correlation-ID", out var correlationId))
+                {
+                    activity.SetTag("picochain.correlation_id", correlationId.ToString());
+                    activity.SetTag("langfuse.trace.metadata.correlation_id", correlationId.ToString());
+                }
+            })
+            .AddHttpClientInstrumentation()
+            .AddSource(RabbitMqPublisher.ActivitySourceName);
+        if (hasOtlpEndpoint)
         {
-            tracing.AddOtlpExporter(options => options.Endpoint = telemetryEndpoint);
+            tracing.AddOtlpExporter(options =>
+            {
+                options.Endpoint = otlpEndpoint!;
+                options.Protocol = OtlpExportProtocol.Grpc;
+            });
+        }
+
+        var langfuse = builder.Configuration.GetSection("Langfuse");
+        var publicKey = langfuse["PublicKey"];
+        var secretKey = langfuse["SecretKey"];
+        var langfuseHost = langfuse["Host"];
+        if (!string.IsNullOrWhiteSpace(publicKey) &&
+            !string.IsNullOrWhiteSpace(secretKey) &&
+            Uri.TryCreate(langfuseHost, UriKind.Absolute, out var langfuseUri))
+        {
+            var auth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{publicKey}:{secretKey}"));
+            tracing.AddOtlpExporter(options =>
+            {
+                options.Endpoint = new Uri(new Uri(langfuseUri, "/"), "api/public/otel/v1/traces");
+                options.Protocol = OtlpExportProtocol.HttpProtobuf;
+                options.Headers = $"Authorization=Basic {auth},x-langfuse-ingestion-version=4";
+            });
         }
     });
 
@@ -141,6 +191,10 @@ app.MapPost("/api/v1/copilot/investigate", async (
     CancellationToken cancellationToken) =>
 {
     var currentActivity = Activity.Current;
+    currentActivity?.SetTag("picochain.correlation_id", request.CorrelationId);
+    currentActivity?.SetTag("langfuse.trace.metadata.correlation_id", request.CorrelationId);
+    currentActivity?.SetTag("picochain.shipment_id", request.ShipmentId.ToString());
+    currentActivity?.SetTag("langfuse.trace.name", "shipment-investigation");
     AgentTaskCreatedResult task;
     try
     {
@@ -155,9 +209,12 @@ app.MapPost("/api/v1/copilot/investigate", async (
         return Results.NotFound();
     }
 
+    currentActivity?.SetTag("picochain.agent_task_id", task.AgentTaskId.ToString());
+    currentActivity?.SetTag("langfuse.trace.metadata.agent_task_id", task.AgentTaskId.ToString());
     await lifecycleService.StartAsync(task.AgentTaskId, cancellationToken);
     eventHub.Publish("agent-task-started", new { agentTaskId = task.AgentTaskId });
     using var client = httpClientFactory.CreateClient("ai-service");
+    client.DefaultRequestHeaders.TryAddWithoutValidation("X-Correlation-ID", request.CorrelationId);
     using var response = await client.PostAsJsonAsync(
         "/api/v1/investigations",
         new

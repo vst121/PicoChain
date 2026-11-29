@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import logging
 from contextlib import asynccontextmanager
 
@@ -6,11 +7,15 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
+    OTLPSpanExporter as OtlpHttpSpanExporter,
+)
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from pydantic_ai import Agent
 
 from app.evaluation.dataset_runner import evaluate_dataset
 from app.evaluation.reviews import HumanReview
@@ -48,6 +53,19 @@ provider = TracerProvider(resource=Resource.create({"service.name": "picochain-a
 if settings.otlp_endpoint:
     provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=settings.otlp_endpoint, insecure=True)))
 trace.set_tracer_provider(provider)
+if settings.langfuse_public_key and settings.langfuse_secret_key:
+    auth = base64.b64encode(
+        f"{settings.langfuse_public_key}:{settings.langfuse_secret_key}".encode()
+    ).decode()
+    provider.add_span_processor(BatchSpanProcessor(OtlpHttpSpanExporter(
+        endpoint=f"{settings.langfuse_host.rstrip('/')}/api/public/otel/v1/traces",
+        headers={
+            "Authorization": f"Basic {auth}",
+            "x-langfuse-ingestion-version": "4",
+        },
+    )))
+if settings.llm_provider != "none":
+    Agent.instrument_all()
 FastAPIInstrumentor.instrument_app(app)
 HTTPXClientInstrumentor().instrument()
 investigator = ShipmentInvestigator(settings)
@@ -62,6 +80,13 @@ async def health() -> dict[str, str]:
 
 @app.post("/api/v1/investigations", status_code=202)
 async def investigate(request: InvestigationRequest) -> dict[str, object]:
+    request_span = trace.get_current_span()
+    request_span.set_attribute("picochain.correlation_id", request.correlation_id)
+    request_span.set_attribute("langfuse.trace.metadata.correlation_id", request.correlation_id)
+    request_span.set_attribute("langfuse.trace.name", "shipment-investigation")
+    request_span.set_attribute("picochain.shipment_id", str(request.shipment_id))
+    if request.agent_task_id:
+        request_span.set_attribute("picochain.agent_task_id", str(request.agent_task_id))
     try:
         result = await orchestrator.investigate_shipment_delay(request.shipment_id)
     except httpx.HTTPError as error:

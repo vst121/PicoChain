@@ -70,9 +70,11 @@ The initial implementation focuses on the Orchestrator and Shipment Agents.
 
 ## Observability & Evaluation
 
-Langfuse is the current AI-observability focus. The AI service sends generation traces, model and prompt versions, token usage, and estimated costs when credentials are configured. The backend persists deterministic evaluation results and exposes workload and evaluation summaries in the Angular dashboards.
+OpenTelemetry traces cover API requests, RabbitMQ publishing/consumption, AI-service requests, Pydantic AI agent/model work, and backend tool calls. Docker Compose sends traces to the local Aspire Dashboard and, when configured, to Langfuse over OTLP/HTTP. Trace metadata includes correlation IDs, agent-task IDs, shipment IDs, model/prompt versions, and usage/cost data. The System Health page exposes recent task latency/failures, evaluation quality, threshold-based operational alerts, and links to the telemetry UIs.
 
-Langfuse is external to the local Compose stack. Configure `PICOCHAIN_LANGFUSE_HOST`, `PICOCHAIN_LANGFUSE_PUBLIC_KEY`, and `PICOCHAIN_LANGFUSE_SECRET_KEY`; without keys, generation export is disabled. SigNoz and a full infrastructure telemetry/alerting stack are not part of the current setup.
+Open the Aspire Dashboard at http://localhost:18888. It is an unauthenticated, local-development dashboard bound to loopback; do not expose it publicly. Backend logs are emitted as JSON to the console and exported over OTLP to the configured endpoint (Aspire Dashboard in Docker Compose), where they can be viewed alongside traces. They are also available through `docker compose logs`.
+
+Langfuse is external to the local Compose stack. Configure `PICOCHAIN_LANGFUSE_HOST`, `PICOCHAIN_LANGFUSE_PUBLIC_KEY`, and `PICOCHAIN_LANGFUSE_SECRET_KEY`; without keys, Langfuse export is disabled. Monitoring thresholds are in `backend/PicoChain.Api/appsettings.json`. SigNoz, persistent centralized log storage, and external alert delivery are not currently configured.
 
 The objective is complete visibility from frontend requests and backend operations to agent execution, tool calls, and final business actions.
 

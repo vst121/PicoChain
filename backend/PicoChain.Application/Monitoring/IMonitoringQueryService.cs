@@ -12,7 +12,14 @@ public sealed record MonitoringSummary(
     long TotalInputTokens,
     long TotalOutputTokens,
     double EstimatedAiCost,
+    int AgentTasksLast24Hours,
+    int FailedAgentTasksLast24Hours,
+    double AverageAgentTaskDurationMsLast24Hours,
+    IReadOnlyList<MonitoringAlert> Alerts,
+    string? LangfuseUrl,
     DateTimeOffset GeneratedAt);
+
+public sealed record MonitoringAlert(string Code, string Severity, string Title, string Message);
 
 public interface IMonitoringQueryService
 {

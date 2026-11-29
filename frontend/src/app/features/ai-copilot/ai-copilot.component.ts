@@ -25,10 +25,11 @@ export class AiCopilotComponent {
   async investigate(): Promise<void> {
     this.busy.set(true); this.error.set(''); this.result.set(null);
     try {
+      const correlationId = crypto.randomUUID();
       const body = await this.api.post<CopilotResult>('/copilot/investigate', {
         shipmentId: this.shipmentId,
-        correlationId: crypto.randomUUID(),
-      });
+        correlationId,
+      }, undefined, { 'X-Correlation-ID': correlationId });
       this.result.set(body);
       this.evaluation.set(await this.api.post<Evaluation>('/evaluations', {
         agentTaskId: body.agentTaskId,

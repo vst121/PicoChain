@@ -45,5 +45,9 @@ public sealed class ApiContractTests : IClassFixture<PicoChainApiFactory>
         Assert.Equal(0, body.RootElement.GetProperty("totalInputTokens").GetInt64());
         Assert.Equal(0, body.RootElement.GetProperty("totalOutputTokens").GetInt64());
         Assert.Equal(0, body.RootElement.GetProperty("estimatedAiCost").GetDouble());
+        Assert.Equal(0, body.RootElement.GetProperty("agentTasksLast24Hours").GetInt32());
+        Assert.Equal(0, body.RootElement.GetProperty("failedAgentTasksLast24Hours").GetInt32());
+        Assert.Equal(0, body.RootElement.GetProperty("averageAgentTaskDurationMsLast24Hours").GetDouble());
+        Assert.Empty(body.RootElement.GetProperty("alerts").EnumerateArray());
     }
 }
