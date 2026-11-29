@@ -1,11 +1,14 @@
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
 
 from .investigation import InvestigationResult
 
 
 class EvaluationRequest(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
     agent_task_id: UUID
     scenario_id: str = Field(min_length=1)
     result: InvestigationResult
@@ -18,6 +21,8 @@ class EvaluationRequest(BaseModel):
 
 
 class EvaluationResult(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
     evaluation_id: UUID
     agent_task_id: UUID
     scenario_id: str

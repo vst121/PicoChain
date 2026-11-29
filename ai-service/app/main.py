@@ -1,18 +1,9 @@
-from contextlib import asynccontextmanager
 import asyncio
-from fastapi import FastAPI, HTTPException
-import httpx
+import logging
+from contextlib import asynccontextmanager
 
-from app.models.investigation import InvestigationRequest
-from app.models.evaluation import EvaluationRequest
-from app.services.evaluator import evaluate_investigation
-from app.services.investigator import ShipmentInvestigator
-from app.services.orchestrator import Orchestrator
-from app.tools.action_tools import ActionProposalTool
-from app.evaluation.reviews import HumanReview
-from app.services.evaluator import compare_evaluations
-from app.services.settings import settings
-from app.services.event_consumer import consume_shipment_delays
+import httpx
+from fastapi import FastAPI, HTTPException
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
@@ -21,27 +12,41 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
+from app.evaluation.dataset_runner import evaluate_dataset
+from app.evaluation.reviews import HumanReview
+from app.models.evaluation import EvaluationRequest
+from app.models.investigation import InvestigationRequest
+from app.services.evaluator import compare_evaluations, evaluate_investigation
+from app.services.event_consumer import consume_shipment_delays
+from app.services.investigator import ShipmentInvestigator
+from app.services.orchestrator import Orchestrator
+from app.services.settings import settings
+from app.tools.action_tools import ActionProposalTool
+
 consumer_task: asyncio.Task | None = None
-stop_event = asyncio.Event()
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     global consumer_task
+    stop_event = asyncio.Event()
+    consumer_task = asyncio.create_task(consume_shipment_delays(settings, stop_event))
     try:
-        import aio_pika  # noqa: F401
-        consumer_task = asyncio.create_task(consume_shipment_delays(settings, stop_event))
-    except Exception:
-        consumer_task = None
-    yield
-    stop_event.set()
-    if consumer_task:
+        yield
+    finally:
+        stop_event.set()
         consumer_task.cancel()
+        try:
+            await consumer_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(title="PicoChain AI Service", version="0.1.0", lifespan=lifespan)
 provider = TracerProvider(resource=Resource.create({"service.name": "picochain-ai-service"}))
-provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=settings.otlp_endpoint, insecure=True)))
+if settings.otlp_endpoint:
+    provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=settings.otlp_endpoint, insecure=True)))
 trace.set_tracer_provider(provider)
 FastAPIInstrumentor.instrument_app(app)
 HTTPXClientInstrumentor().instrument()
@@ -67,11 +72,10 @@ async def investigate(request: InvestigationRequest) -> dict[str, object]:
         raise HTTPException(status_code=501, detail=str(error)) from error
     response = result.model_dump(mode="json")
     if request.agent_task_id:
-        proposal = await action_tool.submit_shipment_status_update(
+        proposal = await action_tool.submit_investigation_recommendation(
             request.agent_task_id,
             request.shipment_id,
-            "InTransit",
-            "; ".join(result.evidence),
+            result,
         )
         response["proposalId"] = proposal.get("proposalId")
         response["approvalRequestId"] = proposal.get("approvalRequestId")
@@ -80,13 +84,22 @@ async def investigate(request: InvestigationRequest) -> dict[str, object]:
 
 @app.post("/api/v1/evaluations", status_code=200)
 async def evaluate(request: EvaluationRequest) -> dict[str, object]:
-    return evaluate_investigation(request).model_dump(mode="json")
+    return evaluate_investigation(request).model_dump(mode="json", by_alias=True)
 
 
 @app.post("/api/v1/evaluations/compare", status_code=200)
 async def compare(requests: list[EvaluationRequest]) -> dict[str, object]:
     results = [evaluate_investigation(item) for item in requests]
     return compare_evaluations(results)
+
+
+@app.post("/api/v1/evaluations/dataset", status_code=200)
+async def evaluate_scenarios(requests: list[EvaluationRequest]) -> dict[str, object]:
+    results = evaluate_dataset(requests)
+    return {
+        "results": [result.model_dump(mode="json", by_alias=True) for result in results],
+        "comparison": compare_evaluations(results),
+    }
 
 
 @app.post("/api/v1/reviews", status_code=201)

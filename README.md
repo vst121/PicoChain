@@ -70,11 +70,9 @@ The initial implementation focuses on the Orchestrator and Shipment Agents.
 
 ## Observability & Evaluation
 
-OpenTelemetry provides unified instrumentation across services.
+Langfuse is the current AI-observability focus. The AI service sends generation traces, model and prompt versions, token usage, and estimated costs when credentials are configured. The backend persists deterministic evaluation results and exposes workload and evaluation summaries in the Angular dashboards.
 
-- **Aspire Dashboard:** Local development diagnostics.
-- **SigNoz:** Centralized logs, metrics, distributed traces, dashboards, and alerts.
-- **Langfuse:** Agent traces, LLM generations, token usage, costs, and AI evaluations.
+Langfuse is external to the local Compose stack. Configure `PICOCHAIN_LANGFUSE_HOST`, `PICOCHAIN_LANGFUSE_PUBLIC_KEY`, and `PICOCHAIN_LANGFUSE_SECRET_KEY`; without keys, generation export is disabled. SigNoz and a full infrastructure telemetry/alerting stack are not part of the current setup.
 
 The objective is complete visibility from frontend requests and backend operations to agent execution, tool calls, and final business actions.
 

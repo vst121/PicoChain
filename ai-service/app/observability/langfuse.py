@@ -1,5 +1,5 @@
 import base64
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -26,23 +26,25 @@ class LangfuseClient:
         output_data: Any,
         model: str,
         prompt_version: str,
+        trace_id: str | None = None,
         usage: dict[str, int] | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> str:
-        trace_id = str(uuid4())
+        trace_id = trace_id or str(uuid4())
         if not self.enabled:
             return trace_id
 
         auth = base64.b64encode(
             f"{self.settings.langfuse_public_key}:{self.settings.langfuse_secret_key}".encode()
         ).decode()
+        generation_id = uuid4().hex
         event = {
             "batch": [{
                 "id": str(uuid4()),
                 "type": "generation-create",
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "body": {
-                    "id": trace_id,
+                    "id": generation_id,
                     "traceId": trace_id,
                     "name": name,
                     "model": model,

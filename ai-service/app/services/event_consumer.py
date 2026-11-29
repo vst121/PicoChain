@@ -1,9 +1,11 @@
+import asyncio
 import json
 import logging
-import asyncio
 
 import aio_pika
 import httpx
+from opentelemetry import context as otel_context
+from opentelemetry import propagate
 
 from app.services.settings import Settings
 
@@ -33,12 +35,22 @@ async def consume_shipment_delays(settings: Settings, stop_event) -> None:
                         correlation_id = event.get("correlationId") or event.get("CorrelationId") or event_id
                         if not shipment_id:
                             raise ValueError("ShipmentDelayed.v1 is missing shipmentId")
-                        async with httpx.AsyncClient(base_url=settings.backend_url, timeout=30) as client:
-                            response = await client.post(
-                                "/api/v1/copilot/investigate",
-                                json={"shipmentId": shipment_id, "correlationId": correlation_id},
-                            )
-                            response.raise_for_status()
+                        carrier = {
+                            (key.decode() if isinstance(key, bytes) else str(key)):
+                            (value.decode() if isinstance(value, bytes) else str(value))
+                            for key, value in (message.headers or {}).items()
+                        }
+                        parent_context = propagate.extract(carrier)
+                        token = otel_context.attach(parent_context)
+                        try:
+                            async with httpx.AsyncClient(base_url=settings.backend_url, timeout=30) as client:
+                                response = await client.post(
+                                    "/api/v1/copilot/investigate",
+                                    json={"shipmentId": shipment_id, "correlationId": correlation_id},
+                                )
+                                response.raise_for_status()
+                        finally:
+                            otel_context.detach(token)
                         logger.info("Processed ShipmentDelayed.v1 for shipment %s", shipment_id)
         except asyncio.CancelledError:
             raise

@@ -4,7 +4,6 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
-
 client = TestClient(app)
 
 
@@ -33,3 +32,40 @@ def test_investigation_is_unavailable_without_llm_provider() -> None:
     # Development mode must be explicit; it must not pretend an AI decision occurred.
     assert response.status_code == 503
     assert "No LLM provider configured" in response.json()["detail"]
+
+
+def test_evaluation_accepts_camel_case_api_payload_and_returns_camel_case_result() -> None:
+    response = client.post(
+        "/api/v1/evaluations",
+        json={
+            "agentTaskId": str(uuid4()),
+            "scenarioId": "traffic-delay",
+            "agentVersion": "shipment-agent-v2",
+            "promptVersion": "shipment-investigation-v2",
+            "modelIdentifier": "openai:gpt-test",
+            "inputTokens": 120,
+            "outputTokens": 30,
+            "estimatedCost": 0.004,
+            "result": {
+                "shipment_id": str(uuid4()),
+                "probable_cause": "Regional traffic disruption",
+                "evidence": ["Traffic disruption was reported by the carrier."],
+                "recommended_action": "Contact the carrier for a revised ETA.",
+                "requires_approval": True,
+                "confidence": 0.9,
+                "decision_summary": "Carrier evidence supports a traffic delay.",
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["scenarioId"] == "traffic-delay"
+    assert result["agentTaskId"]
+    assert result["evaluatorType"] == "deterministic"
+    assert result["agentVersion"] == "shipment-agent-v2"
+    assert result["promptVersion"] == "shipment-investigation-v2"
+    assert result["modelIdentifier"] == "openai:gpt-test"
+    assert result["inputTokens"] == 120
+    assert result["outputTokens"] == 30
+    assert result["estimatedCost"] == 0.004

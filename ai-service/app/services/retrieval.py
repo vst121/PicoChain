@@ -16,6 +16,11 @@ def retrieve_relevant_context(context: dict[str, Any], query: str, limit: int = 
         "shipmentNumber": context.get("shipmentNumber", context.get("ShipmentNumber")),
         "shipmentStatus": context.get("shipmentStatus", context.get("ShipmentStatus")),
         "orderId": context.get("orderId", context.get("OrderId")),
+        "orderNumber": context.get("orderNumber", context.get("OrderNumber")),
+        "orderStatus": context.get("orderStatus", context.get("OrderStatus")),
+        "customerName": context.get("customerName", context.get("CustomerName")),
         "carrierId": context.get("carrierId", context.get("CarrierId")),
+        "carrierName": context.get("carrierName", context.get("CarrierName")),
+        "orderItems": context.get("orderItems", context.get("OrderItems", [])),
         "events": ranked,
     }

@@ -1,8 +1,10 @@
-from typing import Any
 import json
+from typing import Any
 from uuid import UUID
 
 import httpx
+
+from app.models.investigation import InvestigationResult
 
 
 class ActionProposalTool:
@@ -24,6 +26,38 @@ class ActionProposalTool:
             "actionType": "UpdateShipmentStatus",
             "parametersJson": json.dumps({"shipmentId": str(shipment_id), "newStatus": new_status}),
             "evidenceSummary": evidence_summary,
+        }
+        async with httpx.AsyncClient(base_url=self.backend_url, timeout=self.timeout) as client:
+            response = await client.post("/internal/agent-gateway/recommendations", json=payload)
+            response.raise_for_status()
+            return response.json()
+
+    async def submit_investigation_recommendation(
+        self,
+        agent_task_id: UUID,
+        shipment_id: UUID,
+        result: InvestigationResult,
+    ) -> dict[str, Any]:
+        if result.proposed_action_type == "UpdateShipmentStatus":
+            if result.new_shipment_status is None:
+                raise ValueError("A status update recommendation must include a target status.")
+            action_type = "UpdateShipmentStatus"
+            parameters = {
+                "shipmentId": str(shipment_id),
+                "newStatus": result.new_shipment_status,
+            }
+        else:
+            action_type = "CarrierContact"
+            parameters = {
+                "shipmentId": str(shipment_id),
+                "recommendedAction": result.recommended_action,
+            }
+
+        payload = {
+            "agentTaskId": str(agent_task_id),
+            "actionType": action_type,
+            "parametersJson": json.dumps(parameters),
+            "evidenceSummary": "; ".join(result.evidence),
         }
         async with httpx.AsyncClient(base_url=self.backend_url, timeout=self.timeout) as client:
             response = await client.post("/internal/agent-gateway/recommendations", json=payload)
