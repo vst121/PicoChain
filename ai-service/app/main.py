@@ -29,9 +29,11 @@ from app.evaluation.dataset_runner import evaluate_dataset
 from app.evaluation.reviews import HumanReview
 from app.models.evaluation import EvaluationRequest
 from app.models.investigation import InvestigationRequest
+from app.models.integration_analysis import IntegrationAnalysisRequest
 from app.models.order_review import OrderReviewRequest
 from app.services.evaluator import compare_evaluations, evaluate_investigation
 from app.services.event_consumer import consume_shipment_delays
+from app.services.integration_agent import IntegrationAgent
 from app.services.investigator import ShipmentInvestigator
 from app.services.orchestrator import Orchestrator
 from app.services.order_agent import OrderAgent
@@ -111,6 +113,7 @@ FastAPIInstrumentor.instrument_app(app, meter_provider=meter_provider)
 HTTPXClientInstrumentor().instrument(meter_provider=meter_provider)
 investigator = ShipmentInvestigator(settings)
 order_agent = OrderAgent(settings)
+integration_agent = IntegrationAgent(settings)
 orchestrator = Orchestrator(investigator)
 action_tool = ActionProposalTool(settings.backend_url)
 
@@ -159,6 +162,22 @@ async def review_order(request: OrderReviewRequest) -> dict[str, object]:
         result = await order_agent.review(request)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    return result.model_dump(mode="json", by_alias=True)
+
+
+@app.post("/api/v1/integration-analyses", status_code=200)
+async def analyze_integration(request: IntegrationAnalysisRequest) -> dict[str, object]:
+    span = trace.get_current_span()
+    span.set_attribute("picochain.correlation_id", request.correlation_id)
+    span.set_attribute("picochain.agent_task_id", str(request.agent_task_id))
+    span.set_attribute("picochain.integration.name", request.integration_name)
+    span.set_attribute("picochain.integration.target_resource", request.target_resource)
+    try:
+        result = await integration_agent.analyze(request)
+    except ValueError as error:
+        raise HTTPException(status_code=502, detail="Integration Agent produced an unsupported mapping.") from error
     except RuntimeError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     return result.model_dump(mode="json", by_alias=True)

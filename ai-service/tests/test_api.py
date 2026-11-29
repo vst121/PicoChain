@@ -2,7 +2,8 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from app.main import app, order_agent
+from app.main import app, integration_agent, order_agent
+from app.models.integration_analysis import IntegrationAnalysisResult
 from app.models.order_review import OrderReviewResult
 
 client = TestClient(app)
@@ -179,3 +180,70 @@ def test_order_review_returns_read_only_analysis(monkeypatch) -> None:
     assert result["validationPassed"] is True
     assert result["inventoryChecked"] is False
     assert result["agentVersion"] == "order-agent-test"
+
+
+def test_integration_analysis_returns_typed_mapping_proposals(monkeypatch) -> None:
+    agent_task_id = uuid4()
+
+    async def analyze(_request):
+        return IntegrationAnalysisResult(
+            integration_name="Northwind Partner",
+            target_resource="Order",
+            mappings=[],
+            validation_rules=[],
+            test_cases=[],
+            findings=["No direct field matches were found."],
+            redacted_value_count=1,
+            agent_version="integration-agent-test",
+            prompt_version="integration-prompt-test",
+            model_identifier="openai:gpt-test",
+            input_tokens=20,
+            output_tokens=10,
+            estimated_cost=0.001,
+        )
+
+    monkeypatch.setattr(integration_agent, "analyze", analyze)
+    response = client.post(
+        "/api/v1/integration-analyses",
+        json={
+            "integrationName": "Northwind Partner",
+            "targetResource": "Order",
+            "correlationId": "integration-api-test",
+            "agentTaskId": str(agent_task_id),
+            "apiSpecification": {"openapi": "3.0.3", "paths": {"/orders": {}}},
+            "samplePayloads": [{"email": "buyer@example.com"}],
+        },
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["integrationName"] == "Northwind Partner"
+    assert result["targetResource"] == "Order"
+    assert result["findings"] == ["No direct field matches were found."]
+    assert result["redactedValueCount"] == 1
+    assert result["agentVersion"] == "integration-agent-test"
+    assert result["inputTokens"] == 20
+
+
+def test_integration_analysis_is_unavailable_without_an_llm_provider(monkeypatch) -> None:
+    from app.main import IntegrationAgent
+    from app.services.settings import Settings
+
+    monkeypatch.setattr(
+        "app.main.integration_agent",
+        IntegrationAgent(Settings(llm_provider="none")),
+    )
+    response = client.post(
+        "/api/v1/integration-analyses",
+        json={
+            "integrationName": "Northwind Partner",
+            "targetResource": "Order",
+            "correlationId": "integration-no-provider-test",
+            "agentTaskId": str(uuid4()),
+            "apiSpecification": {"openapi": "3.0.3", "paths": {"/orders": {}}},
+            "samplePayloads": [{}],
+        },
+    )
+
+    assert response.status_code == 503
+    assert "No LLM provider configured" in response.json()["detail"]

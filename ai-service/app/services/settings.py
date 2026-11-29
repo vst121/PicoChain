@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     agent_version: str = "shipment-agent-v1"
     order_agent_version: str = "order-agent-v1"
     order_prompt_version: str = "order-review-v1"
+    integration_agent_version: str = "integration-agent-v1"
+    integration_prompt_version: str = "integration-analysis-v1"
     model_cost_per_1k_input_tokens: float = 0.0
     model_cost_per_1k_output_tokens: float = 0.0
 
