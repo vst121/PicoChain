@@ -11,7 +11,33 @@ public sealed class Shipment
     public ShipmentStatus Status { get; private set; } = ShipmentStatus.Planned;
     public List<ShipmentEvent> Events { get; } = [];
 
-    public void MarkDelayed() => Status = ShipmentStatus.Delayed;
-    public void MarkInTransit() => Status = ShipmentStatus.InTransit;
-    public void MarkDelivered() => Status = ShipmentStatus.Delivered;
+    public void MarkDelayed()
+    {
+        if (Status is ShipmentStatus.Delivered or ShipmentStatus.Exception)
+        {
+            throw new InvalidOperationException($"A shipment in status {Status} cannot be marked delayed.");
+        }
+
+        Status = ShipmentStatus.Delayed;
+    }
+
+    public void MarkInTransit()
+    {
+        if (Status is not (ShipmentStatus.Planned or ShipmentStatus.Delayed))
+        {
+            throw new InvalidOperationException($"A shipment in status {Status} cannot be marked in transit.");
+        }
+
+        Status = ShipmentStatus.InTransit;
+    }
+
+    public void MarkDelivered()
+    {
+        if (Status != ShipmentStatus.InTransit)
+        {
+            throw new InvalidOperationException($"A shipment in status {Status} cannot be marked delivered.");
+        }
+
+        Status = ShipmentStatus.Delivered;
+    }
 }

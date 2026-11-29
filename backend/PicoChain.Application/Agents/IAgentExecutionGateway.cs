@@ -5,9 +5,15 @@ public sealed record ShipmentAgentContext(
     string ShipmentNumber,
     string ShipmentStatus,
     Guid OrderId,
+    string OrderNumber,
+    string OrderStatus,
+    string CustomerName,
     Guid CarrierId,
+    string CarrierName,
+    IReadOnlyList<ShipmentContextOrderItem> OrderItems,
     IReadOnlyList<ShipmentContextEvent> Events);
 
+public sealed record ShipmentContextOrderItem(Guid ProductId, string ProductName, string ProductSku, int Quantity);
 public sealed record ShipmentContextEvent(string Type, DateTimeOffset OccurredAt, string Description);
 
 public sealed record AgentRecommendation(

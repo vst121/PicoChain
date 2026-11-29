@@ -1,0 +1,28 @@
+@baseUrl = http://localhost:5000
+
+### List orders
+GET {{baseUrl}}/api/v1/orders
+Accept: application/json
+
+### Create an order (replace customer and product IDs with IDs from local seed data)
+POST {{baseUrl}}/api/v1/orders
+Content-Type: application/json
+
+{
+  "orderNumber": "ORD-2001",
+  "customerId": "00000000-0000-0000-0000-000000000001",
+  "items": [
+    {
+      "productId": "00000000-0000-0000-0000-000000000002",
+      "quantity": 2
+    }
+  ]
+}
+
+### Validate an order using its ID from the list response
+POST {{baseUrl}}/api/v1/orders/00000000-0000-0000-0000-000000000001/validate
+Accept: application/json
+
+### Validate a missing order
+POST {{baseUrl}}/api/v1/orders/00000000-0000-0000-0000-000000000000/validate
+Accept: application/json

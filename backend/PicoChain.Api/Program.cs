@@ -16,10 +16,12 @@ using Microsoft.IdentityModel.Tokens;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using System.Diagnostics;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddProblemDetails();
+builder.Services.AddOpenApi();
 var authConfig = builder.Configuration.GetSection("Authentication");
 var authSigningKey = authConfig["SigningKey"] ?? "picochain-development-signing-key-change-me-please-32chars";
 var authIssuer = authConfig["Issuer"] ?? "picochain-local";
@@ -57,13 +59,15 @@ builder.Services.AddHealthChecks()
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddOpenTelemetry()
     .ConfigureResource(resource => resource.AddService("picochain-api"))
-    .WithTracing(tracing => tracing
-        .AddAspNetCoreInstrumentation()
-        .AddHttpClientInstrumentation()
-        .AddOtlpExporter(options =>
+    .WithTracing(tracing =>
+    {
+        tracing.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation();
+        var endpoint = builder.Configuration["OpenTelemetry:Endpoint"];
+        if (Uri.TryCreate(endpoint, UriKind.Absolute, out var telemetryEndpoint))
         {
-            options.Endpoint = new Uri(builder.Configuration["OpenTelemetry:Endpoint"] ?? "http://localhost:4317");
-        }));
+            tracing.AddOtlpExporter(options => options.Endpoint = telemetryEndpoint);
+        }
+    });
 
 var app = builder.Build();
 
@@ -72,11 +76,17 @@ app.UseCors("frontend");
 app.UseAuthentication();
 app.UseAuthorization();
 
-await using (var scope = app.Services.CreateAsyncScope())
+if (!app.Environment.IsEnvironment("Testing"))
 {
+    await using var scope = app.Services.CreateAsyncScope();
     var db = scope.ServiceProvider.GetRequiredService<PicoChainDbContext>();
     await db.Database.MigrateAsync();
     await SeedData.ApplyAsync(db);
+}
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
 }
 
 app.MapGet("/api/v1/events", async (HttpResponse response, RealtimeEventHub hub, CancellationToken cancellationToken) =>
@@ -130,11 +140,15 @@ app.MapPost("/api/v1/copilot/investigate", async (
     RealtimeEventHub eventHub,
     CancellationToken cancellationToken) =>
 {
+    var currentActivity = Activity.Current;
     AgentTaskCreatedResult task;
     try
     {
         task = await agentTaskService.CreateShipmentInvestigationAsync(
-            request.ShipmentId, request.CorrelationId, null, cancellationToken);
+            request.ShipmentId,
+            request.CorrelationId,
+            currentActivity?.TraceId.ToString(),
+            cancellationToken);
     }
     catch (InvalidOperationException)
     {
@@ -146,7 +160,13 @@ app.MapPost("/api/v1/copilot/investigate", async (
     using var client = httpClientFactory.CreateClient("ai-service");
     using var response = await client.PostAsJsonAsync(
         "/api/v1/investigations",
-        new { shipment_id = request.ShipmentId, correlation_id = request.CorrelationId, agent_task_id = task.AgentTaskId },
+        new
+        {
+            shipment_id = request.ShipmentId,
+            correlation_id = request.CorrelationId,
+            trace_parent = currentActivity?.Id,
+            agent_task_id = task.AgentTaskId
+        },
         cancellationToken);
     var body = await response.Content.ReadAsStringAsync(cancellationToken);
     if (!response.IsSuccessStatusCode)
@@ -182,7 +202,9 @@ app.MapPost("/api/v1/evaluations", async (
     var body = await response.Content.ReadAsStringAsync(cancellationToken);
     if (response.IsSuccessStatusCode)
     {
-        var evaluation = System.Text.Json.JsonSerializer.Deserialize<AiEvaluationResponse>(body)!;
+        var evaluation = System.Text.Json.JsonSerializer.Deserialize<AiEvaluationResponse>(
+            body,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
         await evaluationRecordService.RecordAsync(new EvaluationRecordInput(request.AgentTaskId, request.ScenarioId, evaluation.EvaluatorType, evaluation.Scores.GetRawText(), evaluation.OverallScore, evaluation.Passed, evaluation.FailureReasons.GetRawText(), evaluation.AgentVersion, evaluation.PromptVersion, evaluation.ModelIdentifier, evaluation.InputTokens, evaluation.OutputTokens, evaluation.EstimatedCost), cancellationToken);
     }
     return Results.Content(body, "application/json", statusCode: (int)response.StatusCode);
@@ -225,6 +247,77 @@ app.MapGet("/api/v1/shipments", async (
 app.MapGet("/api/v1/orders", async (IOrderQueryService service, CancellationToken cancellationToken) =>
     Results.Ok(await service.ListAsync(cancellationToken)));
 
+app.MapGet("/api/v1/customers", async (
+    ILogisticsLookupQueryService service,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await service.ListCustomersAsync(cancellationToken)))
+    .WithSummary("List canonical customers.");
+
+app.MapGet("/api/v1/products", async (
+    ILogisticsLookupQueryService service,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await service.ListProductsAsync(cancellationToken)))
+    .WithSummary("List products available to orders.");
+
+app.MapGet("/api/v1/carriers", async (
+    ILogisticsLookupQueryService service,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await service.ListCarriersAsync(cancellationToken)))
+    .WithSummary("List logistics carriers.");
+
+app.MapGet("/api/v1/orders/{id:guid}", async (
+    Guid id,
+    IOrderQueryService service,
+    CancellationToken cancellationToken) =>
+{
+    var order = await service.GetAsync(id, cancellationToken);
+    return order is null ? Results.NotFound() : Results.Ok(order);
+})
+    .WithName("GetOrder")
+    .WithSummary("Get an order with its items.")
+    .Produces<OrderDetails>()
+    .Produces(StatusCodes.Status404NotFound);
+
+app.MapPost("/api/v1/orders", async (
+    CreateOrderRequest request,
+    IOrderCommandService service,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        var result = await service.CreateAsync(request, cancellationToken);
+        return Results.Created($"/api/v1/orders/{result.OrderId}", result);
+    }
+    catch (ArgumentException exception)
+    {
+        return Results.BadRequest(new { error = exception.Message });
+    }
+    catch (InvalidOperationException exception)
+    {
+        return Results.Conflict(new { error = exception.Message });
+    }
+})
+    .WithName("CreateOrder")
+    .WithSummary("Create and validate an order.")
+    .WithDescription("Persists valid or incomplete order data and records validation findings.")
+    .Produces<CreateOrderResult>(StatusCodes.Status201Created)
+    .Produces(StatusCodes.Status400BadRequest)
+    .Produces(StatusCodes.Status409Conflict);
+
+app.MapPost("/api/v1/orders/{id:guid}/validate", async (
+    Guid id,
+    IOrderCommandService service,
+    CancellationToken cancellationToken) =>
+{
+    var result = await service.ValidateAsync(id, cancellationToken);
+    return result is null ? Results.NotFound() : Results.Ok(result);
+})
+    .WithName("ValidateOrder")
+    .WithSummary("Validate an order against customer, product, and quantity requirements.")
+    .WithDescription("Updates the order status and records an audit event with any validation failures.")
+    .Produces<OrderValidationResult>()
+    .Produces(StatusCodes.Status404NotFound);
+
 app.MapGet("/api/v1/shipments/{id:guid}", async (
     Guid id,
     IShipmentQueryService shipmentQueryService,
@@ -244,7 +337,7 @@ app.MapPost("/api/v1/shipments/{id:guid}/delay", async (
 {
     var correlationId = httpContext.Request.Headers["X-Correlation-Id"].FirstOrDefault()
         ?? Guid.NewGuid().ToString("N");
-    var traceParent = httpContext.Request.Headers["traceparent"].FirstOrDefault();
+    var traceParent = httpContext.Request.Headers["traceparent"].FirstOrDefault() ?? Activity.Current?.Id;
     var updated = await shipmentEventService.MarkDelayedAsync(
         id,
         request.Reason,
@@ -275,7 +368,7 @@ app.MapPost("/api/v1/agent-tasks/shipment-investigations", async (
 {
     var correlationId = httpContext.Request.Headers["X-Correlation-Id"].FirstOrDefault()
         ?? Guid.NewGuid().ToString("N");
-    var traceId = httpContext.TraceIdentifier;
+    var traceId = Activity.Current?.TraceId.ToString() ?? httpContext.TraceIdentifier;
 
     try
     {
@@ -424,7 +517,16 @@ public sealed record AgentTaskFailureRequest(string Reason);
 public sealed record HumanReviewRequest(string Reviewer, string Decision, string Notes);
 public sealed record DevTokenRequest(string UserName, string Role);
 public sealed record CopilotInvestigationRequest(Guid ShipmentId, string CorrelationId);
-public sealed record EvaluationProxyRequest(Guid AgentTaskId, string ScenarioId, System.Text.Json.JsonElement Result);
+public sealed record EvaluationProxyRequest(
+    Guid AgentTaskId,
+    string ScenarioId,
+    System.Text.Json.JsonElement Result,
+    string AgentVersion = "unknown",
+    string PromptVersion = "unknown",
+    string ModelIdentifier = "unknown",
+    int InputTokens = 0,
+    int OutputTokens = 0,
+    double EstimatedCost = 0);
 public sealed record AiEvaluationResponse(Guid EvaluationId, Guid AgentTaskId, string ScenarioId, string EvaluatorType, System.Text.Json.JsonElement Scores, double OverallScore, bool Passed, System.Text.Json.JsonElement FailureReasons, string AgentVersion = "unknown", string PromptVersion = "unknown", string ModelIdentifier = "unknown", int InputTokens = 0, int OutputTokens = 0, double EstimatedCost = 0);
 public sealed record AiInvestigationResponse(
     [property: System.Text.Json.Serialization.JsonPropertyName("shipment_id")] Guid ShipmentId,
@@ -435,7 +537,13 @@ public sealed record AiInvestigationResponse(
     [property: System.Text.Json.Serialization.JsonPropertyName("confidence")] double Confidence,
     [property: System.Text.Json.Serialization.JsonPropertyName("decision_summary")] string DecisionSummary,
     [property: System.Text.Json.Serialization.JsonPropertyName("proposalId")] Guid? ProposalId = null,
-    [property: System.Text.Json.Serialization.JsonPropertyName("approvalRequestId")] Guid? ApprovalRequestId = null);
+    [property: System.Text.Json.Serialization.JsonPropertyName("approvalRequestId")] Guid? ApprovalRequestId = null,
+    [property: System.Text.Json.Serialization.JsonPropertyName("agent_version")] string AgentVersion = "unknown",
+    [property: System.Text.Json.Serialization.JsonPropertyName("prompt_version")] string PromptVersion = "unknown",
+    [property: System.Text.Json.Serialization.JsonPropertyName("model_identifier")] string ModelIdentifier = "unknown",
+    [property: System.Text.Json.Serialization.JsonPropertyName("input_tokens")] int InputTokens = 0,
+    [property: System.Text.Json.Serialization.JsonPropertyName("output_tokens")] int OutputTokens = 0,
+    [property: System.Text.Json.Serialization.JsonPropertyName("estimated_cost")] double EstimatedCost = 0);
 
 public partial class Program
 {

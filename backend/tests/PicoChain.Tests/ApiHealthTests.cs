@@ -5,11 +5,11 @@ using Microsoft.Extensions.Logging;
 
 namespace PicoChain.Tests;
 
-public sealed class ApiHealthTests : IClassFixture<WebApplicationFactory<Program>>
+public sealed class ApiHealthTests : IClassFixture<PicoChainApiFactory>
 {
     private readonly HttpClient client;
 
-    public ApiHealthTests(WebApplicationFactory<Program> factory)
+    public ApiHealthTests(PicoChainApiFactory factory)
     {
         client = factory.WithWebHostBuilder(builder => builder.ConfigureLogging(logging => logging.ClearProviders())).CreateClient();
     }

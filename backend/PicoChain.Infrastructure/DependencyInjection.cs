@@ -38,6 +38,8 @@ public static class DependencyInjection
         services.AddScoped<IAgentExecutionGateway, AgentExecutionGateway>();
         services.AddScoped<IAuditQueryService, AuditQueryService>();
         services.AddScoped<IOrderQueryService, OrderQueryService>();
+        services.AddScoped<IOrderCommandService, OrderCommandService>();
+        services.AddScoped<ILogisticsLookupQueryService, LogisticsLookupQueryService>();
         services.AddScoped<IEvaluationRecordService, EvaluationRecordService>();
         services.AddScoped<IEvaluationQueryService, EvaluationQueryService>();
         services.AddScoped<IHumanReviewService, HumanReviewService>();

@@ -6,6 +6,12 @@ public sealed record MonitoringSummary(
     int RunningAgentTaskCount,
     int PendingApprovalCount,
     int PendingOutboxCount,
+    int EvaluationCount,
+    double EvaluationPassRate,
+    double AverageEvaluationScore,
+    long TotalInputTokens,
+    long TotalOutputTokens,
+    double EstimatedAiCost,
     DateTimeOffset GeneratedAt);
 
 public interface IMonitoringQueryService

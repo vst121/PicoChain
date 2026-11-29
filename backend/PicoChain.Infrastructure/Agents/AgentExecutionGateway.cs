@@ -13,15 +13,46 @@ public sealed class AgentExecutionGateway(PicoChainDbContext dbContext) : IAgent
             .Include(item => item.Events)
             .SingleOrDefaultAsync(item => item.Id == shipmentId, cancellationToken);
 
-        return shipment is null
+        if (shipment is null)
+        {
+            return null;
+        }
+
+        var order = await dbContext.Orders.AsNoTracking()
+            .Include(item => item.Items)
+            .SingleOrDefaultAsync(item => item.Id == shipment.OrderId, cancellationToken);
+        var customer = order is null
             ? null
-            : new ShipmentAgentContext(
-                shipment.Id,
-                shipment.ShipmentNumber,
-                shipment.Status.ToString(),
-                shipment.OrderId,
-                shipment.CarrierId,
-                shipment.Events.Select(item => new ShipmentContextEvent(item.EventType, item.OccurredAt, item.Description)).ToList());
+            : await dbContext.Customers.AsNoTracking()
+                .SingleOrDefaultAsync(item => item.Id == order.CustomerId, cancellationToken);
+        var carrier = await dbContext.Carriers.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.Id == shipment.CarrierId, cancellationToken);
+        var productIds = order?.Items.Select(item => item.ProductId).Distinct().ToArray() ?? Array.Empty<Guid>();
+        var products = await dbContext.Products.AsNoTracking()
+            .Where(item => productIds.Contains(item.Id))
+            .ToDictionaryAsync(item => item.Id, cancellationToken);
+        var orderItems = order?.Items.Select(item =>
+        {
+            products.TryGetValue(item.ProductId, out var product);
+            return new ShipmentContextOrderItem(
+                item.ProductId,
+                product?.Name ?? "Unknown product",
+                product?.Sku ?? "Unknown SKU",
+                item.Quantity);
+        }).ToArray() ?? Array.Empty<ShipmentContextOrderItem>();
+
+        return new ShipmentAgentContext(
+            shipment.Id,
+            shipment.ShipmentNumber,
+            shipment.Status.ToString(),
+            shipment.OrderId,
+            order?.OrderNumber ?? "Unknown order",
+            order?.Status.ToString() ?? "Unknown",
+            customer?.Name ?? "Unknown customer",
+            shipment.CarrierId,
+            carrier?.Name ?? "Unknown carrier",
+            orderItems,
+            shipment.Events.Select(item => new ShipmentContextEvent(item.EventType, item.OccurredAt, item.Description)).ToList());
     }
 
     public async Task<ActionProposalResult?> SubmitRecommendationAsync(
