@@ -177,3 +177,5 @@ Demo flow:
 If no LLM provider is configured, the AI service runs in explicitly labelled development mode and real investigations return an unavailable-provider response.
 
 Langfuse is optional. When its keys are configured, generation traces, prompt versions, token usage, model metadata, and estimated costs are sent to the configured Langfuse host.
+
+The role-selectable `/auth/dev-token` endpoint is available only in the Development environment. Other environments must provide `Authentication__SigningKey` through environment-specific secret configuration; the key must be at least 32 bytes. No production signing-key fallback is provided.
