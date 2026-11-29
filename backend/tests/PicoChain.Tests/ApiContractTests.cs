@@ -1,10 +1,12 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using PicoChain.Application.Approvals;
 using PicoChain.Application.Agents;
 
 namespace PicoChain.Tests;
@@ -34,6 +36,63 @@ public sealed class ApiContractTests : IClassFixture<PicoChainApiFactory>
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("application/json; charset=utf-8", response.Content.Headers.ContentType?.ToString());
+    }
+
+    [Fact]
+    public async Task Development_token_endpoint_is_not_mapped_in_testing_environment()
+    {
+        using var request = new StringContent(
+            """{"userName":"test-manager","role":"Manager"}""",
+            Encoding.UTF8,
+            "application/json");
+
+        using var response = await client.PostAsync("/auth/dev-token", request);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Approval_routes_record_the_authenticated_manager_as_actor()
+    {
+        var approvalService = new CapturingApprovalService();
+        using var isolatedFactory = new PicoChainApiFactory();
+        using var testClient = isolatedFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+                services.AddSingleton<IApprovalService>(approvalService))).CreateClient();
+        testClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestAuthTokenFactory.Create("manager-jane", "Manager"));
+
+        using var approveResponse = await testClient.PostAsync(
+            $"/api/v1/approvals/{Guid.NewGuid()}/approve",
+            content: null);
+        using var rejectResponse = await testClient.PostAsync(
+            $"/api/v1/approvals/{Guid.NewGuid()}/reject",
+            content: null);
+
+        Assert.Equal(HttpStatusCode.OK, approveResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, rejectResponse.StatusCode);
+        Assert.Equal(new[] { "manager-jane", "manager-jane" }, approvalService.Actors);
+    }
+
+    [Fact]
+    public async Task Action_execution_records_the_authenticated_manager_as_actor()
+    {
+        var executionService = new CapturingActionExecutionService();
+        using var isolatedFactory = new PicoChainApiFactory();
+        using var testClient = isolatedFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+                services.AddSingleton<IActionExecutionService>(executionService))).CreateClient();
+        testClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestAuthTokenFactory.Create("manager-jane", "Manager"));
+
+        using var response = await testClient.PostAsync(
+            $"/api/v1/action-proposals/{Guid.NewGuid()}/execute",
+            content: null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("manager-jane", executionService.Actor);
     }
 
     [Fact]
@@ -171,15 +230,9 @@ public sealed class ApiContractTests : IClassFixture<PicoChainApiFactory>
                 .ConfigurePrimaryHttpMessageHandler(() => new StubHttpMessageHandler(aiResponse));
         })).CreateClient();
 
-        using var tokenRequest = new StringContent(
-            """{"userName":"test-operator","role":"Operator"}""",
-            Encoding.UTF8,
-            "application/json");
-        using var tokenResponse = await testClient.PostAsync("/auth/dev-token", tokenRequest);
-        using var tokenBody = System.Text.Json.JsonDocument.Parse(await tokenResponse.Content.ReadAsStringAsync());
-        testClient.DefaultRequestHeaders.Add(
-            "Authorization",
-            $"Bearer {tokenBody.RootElement.GetProperty("accessToken").GetString()}");
+        testClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestAuthTokenFactory.Create("test-operator", "Operator"));
         using var request = new StringContent(
             $$"""{"orderId":"{{orderId}}","correlationId":"order-review-contract-test"}""",
             Encoding.UTF8,
@@ -236,15 +289,9 @@ public sealed class ApiContractTests : IClassFixture<PicoChainApiFactory>
                 .ConfigurePrimaryHttpMessageHandler(() => new StubHttpMessageHandler(aiResponse));
         })).CreateClient();
 
-        using var tokenRequest = new StringContent(
-            """{"userName":"test-manager","role":"Manager"}""",
-            Encoding.UTF8,
-            "application/json");
-        using var tokenResponse = await testClient.PostAsync("/auth/dev-token", tokenRequest);
-        using var tokenBody = System.Text.Json.JsonDocument.Parse(await tokenResponse.Content.ReadAsStringAsync());
-        testClient.DefaultRequestHeaders.Add(
-            "Authorization",
-            $"Bearer {tokenBody.RootElement.GetProperty("accessToken").GetString()}");
+        testClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestAuthTokenFactory.Create("test-manager", "Manager"));
         using var request = new StringContent(
             """
             {
@@ -278,15 +325,9 @@ public sealed class ApiContractTests : IClassFixture<PicoChainApiFactory>
     {
         using var isolatedFactory = new PicoChainApiFactory();
         var testClient = isolatedFactory.CreateClient();
-        using var tokenRequest = new StringContent(
-            """{"userName":"test-operator","role":"Operator"}""",
-            Encoding.UTF8,
-            "application/json");
-        using var tokenResponse = await testClient.PostAsync("/auth/dev-token", tokenRequest);
-        using var tokenBody = System.Text.Json.JsonDocument.Parse(await tokenResponse.Content.ReadAsStringAsync());
-        testClient.DefaultRequestHeaders.Add(
-            "Authorization",
-            $"Bearer {tokenBody.RootElement.GetProperty("accessToken").GetString()}");
+        testClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestAuthTokenFactory.Create("test-operator", "Operator"));
         using var request = new StringContent("{}", Encoding.UTF8, "application/json");
 
         using var response = await testClient.PostAsync("/api/v1/copilot/analyze-integration", request);
@@ -303,6 +344,46 @@ public sealed class ApiContractTests : IClassFixture<PicoChainApiFactory>
             {
                 Content = new StringContent(content, Encoding.UTF8, "application/json")
             });
+    }
+
+    private sealed class CapturingApprovalService : IApprovalService
+    {
+        public List<string> Actors { get; } = [];
+
+        public Task<ApprovalDecisionResult?> ApproveAsync(
+            Guid approvalRequestId,
+            string actor,
+            CancellationToken cancellationToken = default)
+        {
+            Actors.Add(actor);
+            return Task.FromResult<ApprovalDecisionResult?>(
+                new ApprovalDecisionResult(approvalRequestId, Guid.NewGuid(), "Approved", "Approved"));
+        }
+
+        public Task<ApprovalDecisionResult?> RejectAsync(
+            Guid approvalRequestId,
+            string actor,
+            CancellationToken cancellationToken = default)
+        {
+            Actors.Add(actor);
+            return Task.FromResult<ApprovalDecisionResult?>(
+                new ApprovalDecisionResult(approvalRequestId, Guid.NewGuid(), "Rejected", "Rejected"));
+        }
+    }
+
+    private sealed class CapturingActionExecutionService : IActionExecutionService
+    {
+        public string? Actor { get; private set; }
+
+        public Task<ExecuteActionResult?> ExecuteAsync(
+            Guid proposalId,
+            string actor,
+            CancellationToken cancellationToken = default)
+        {
+            Actor = actor;
+            return Task.FromResult<ExecuteActionResult?>(
+                new ExecuteActionResult(proposalId, Guid.NewGuid(), "InTransit", "Executed"));
+        }
     }
 
     private sealed class StubAgentTaskService(AgentTaskCreatedResult result) : IAgentTaskService

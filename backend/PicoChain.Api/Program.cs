@@ -58,7 +58,11 @@ builder.Logging.AddOpenTelemetry(logging =>
     }
 });
 var authConfig = builder.Configuration.GetSection("Authentication");
-var authSigningKey = authConfig["SigningKey"] ?? "picochain-development-signing-key-change-me-please-32chars";
+var authSigningKey = authConfig["SigningKey"];
+if (string.IsNullOrWhiteSpace(authSigningKey) || Encoding.UTF8.GetByteCount(authSigningKey) < 32)
+{
+    throw new InvalidOperationException("Authentication:SigningKey must be configured with at least 32 bytes.");
+}
 var authIssuer = authConfig["Issuer"] ?? "picochain-local";
 var authAudience = authConfig["Audience"] ?? "picochain-api";
 var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(authSigningKey));
@@ -176,6 +180,25 @@ if (!app.Environment.IsEnvironment("Testing"))
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
+    app.MapPost("/auth/dev-token", (DevTokenRequest request) =>
+    {
+        var claims = new[]
+        {
+            new Claim(ClaimTypes.Name, request.UserName),
+            new Claim(ClaimTypes.Role, request.Role)
+        };
+        var credentials = new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256);
+        var token = new JwtSecurityToken(
+            issuer: authIssuer,
+            audience: authAudience,
+            claims: claims,
+            expires: DateTime.UtcNow.AddHours(8),
+            signingCredentials: credentials);
+        return Results.Ok(new { accessToken = new JwtSecurityTokenHandler().WriteToken(token) });
+    })
+    .AllowAnonymous()
+    .WithSummary("Issue a local development token")
+    .WithDescription("Available only in the Development environment.");
 }
 
 app.MapGet("/api/v1/events", async (HttpResponse response, RealtimeEventHub hub, CancellationToken cancellationToken) =>
@@ -187,25 +210,6 @@ app.MapGet("/api/v1/events", async (HttpResponse response, RealtimeEventHub hub,
 });
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok", service = "picochain-api" }));
-app.MapPost("/auth/dev-token", (DevTokenRequest request, IConfiguration configuration) =>
-{
-    var auth = configuration.GetSection("Authentication");
-    var claims = new[]
-    {
-        new Claim(ClaimTypes.Name, request.UserName),
-        new Claim(ClaimTypes.Role, request.Role)
-    };
-    var credentials = new SigningCredentials(
-        new SymmetricSecurityKey(Encoding.UTF8.GetBytes(auth["SigningKey"] ?? "picochain-development-signing-key-change-me-please-32chars")),
-        SecurityAlgorithms.HmacSha256);
-    var token = new JwtSecurityToken(
-        issuer: auth["Issuer"] ?? "picochain-local",
-        audience: auth["Audience"] ?? "picochain-api",
-        claims: claims,
-        expires: DateTime.UtcNow.AddHours(8),
-        signingCredentials: credentials);
-    return Results.Ok(new { accessToken = new JwtSecurityTokenHandler().WriteToken(token) });
-}).AllowAnonymous();
 app.MapGet("/health/ai", async (IHttpClientFactory factory, CancellationToken cancellationToken) =>
 {
     try
@@ -779,11 +783,14 @@ app.MapPost("/api/v1/shipments/{id:guid}/delay", async (
 
 app.MapPost("/api/v1/approvals/{id:guid}/approve", async (
     Guid id,
+    HttpContext httpContext,
     IApprovalService approvalService,
     RealtimeEventHub eventHub,
     CancellationToken cancellationToken) =>
 {
-    var result = await approvalService.ApproveAsync(id, "development-user", cancellationToken);
+    var actor = httpContext.User.Identity?.Name;
+    if (string.IsNullOrWhiteSpace(actor)) return Results.Unauthorized();
+    var result = await approvalService.ApproveAsync(id, actor, cancellationToken);
     if (result is not null) eventHub.Publish("approval-updated", result);
     return result is null ? Results.NotFound() : Results.Ok(result);
 }).RequireAuthorization("Manager");
@@ -869,11 +876,14 @@ app.MapPost("/internal/agent-gateway/recommendations", async (
 
 app.MapPost("/api/v1/approvals/{id:guid}/reject", async (
     Guid id,
+    HttpContext httpContext,
     IApprovalService approvalService,
     RealtimeEventHub eventHub,
     CancellationToken cancellationToken) =>
 {
-    var result = await approvalService.RejectAsync(id, "development-user", cancellationToken);
+    var actor = httpContext.User.Identity?.Name;
+    if (string.IsNullOrWhiteSpace(actor)) return Results.Unauthorized();
+    var result = await approvalService.RejectAsync(id, actor, cancellationToken);
     if (result is not null) eventHub.Publish("approval-updated", result);
     return result is null ? Results.NotFound() : Results.Ok(result);
 }).RequireAuthorization("Manager");
@@ -897,13 +907,16 @@ app.MapGet("/api/v1/approvals/{id:guid}", async (
 
 app.MapPost("/api/v1/action-proposals/{id:guid}/execute", async (
     Guid id,
+    HttpContext httpContext,
     IActionExecutionService actionExecutionService,
     RealtimeEventHub eventHub,
     CancellationToken cancellationToken) =>
 {
+    var actor = httpContext.User.Identity?.Name;
+    if (string.IsNullOrWhiteSpace(actor)) return Results.Unauthorized();
     try
     {
-        var result = await actionExecutionService.ExecuteAsync(id, "development-user", cancellationToken);
+        var result = await actionExecutionService.ExecuteAsync(id, actor, cancellationToken);
         if (result is not null)
         {
             eventHub.Publish("action-executed", new
