@@ -1082,16 +1082,17 @@ Implement:
 
 ## Phase 7: Advanced Capabilities
 
-- Implement Order Agent.
-- Implement Integration Agent.
-- Introduce RAG where appropriate.
-- Add agent version comparisons.
-- Add prompt version comparisons.
-- Expand evaluation datasets.
-- Introduce additional autonomous workflows.
-- Improve operational reliability.
+**Status: Complete**
 
-Do not begin Phase 7 until the previous phases have working, tested outcomes.
+- [x] Implement the read-only Order Agent.
+- [x] Implement the manager-authorized Integration Agent.
+- [x] Add local BM25-style retrieval for grounded shipment-event context.
+- [x] Compare agent versions and prompt versions separately.
+- [x] Expand the deterministic evaluation dataset to ten shipment scenarios.
+- [x] Support event-triggered shipment investigations and user-triggered Order and Integration workflows.
+- [x] Improve event-consumer reliability with capped exponential reconnect backoff and shutdown-aware waits.
+
+All business-state changes remain backend-owned and approval-gated.
 
 ---
 

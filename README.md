@@ -55,6 +55,8 @@ On the Orders page, an Operator or Manager can request an AI review for an exist
 
 Managers can use Integration Studio to submit a JSON OpenAPI 3.x document and 1–5 partner sample payloads for analysis against the Order or Shipment canonical model. The API limits the specification to 100 KB and the samples to 50 KB total. Common personal and credential fields are redacted before model submission; OpenAPI servers, examples, defaults, and security definitions are omitted. The agent proposes field mappings, declarative transformations, validation rules, and data-only test cases. It does not fetch partner URLs, execute transformations, or change business data. A configured LLM provider is required; otherwise the analysis returns an explicit unavailable-provider response.
 
+Shipment investigations rank relevant event evidence with local BM25-style retrieval and logistics-term expansion, without requiring an external vector database. The deterministic evaluator covers ten shipment scenarios. The ShipmentDelayed event consumer reconnects with capped exponential backoff (1–30 seconds) and its retry wait responds to shutdown.
+
 ## Primary Workflow
 
 **AI-Powered Shipment Delay Investigation and Resolution**
